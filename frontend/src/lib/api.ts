@@ -133,6 +133,7 @@ export interface TrainingJob {
   started_at: string;
   completed_at: string | null;
   result_summary: {
+    phase?: "playbook" | "simulating" | "analyzing" | "persisting" | "synthesizing" | "completed";
     playbook_id?: string;
     matches_created?: string[];
     total_matches?: number;
@@ -164,6 +165,7 @@ export interface DoctrineEntry {
   entry_id: string;
   settings_id: string;
   category: string;
+  name: string;
   principle_text: string;
   trigger_conditions: Record<string, unknown>;
   supporting_match_ids: string[];
@@ -201,6 +203,8 @@ export const activateSettings = (id: string) =>
   fetchAPI<{ activated: string }>(`/settings/${id}/activate`, { method: "POST" });
 export const deleteSettings = (id: string) =>
   fetchAPI<{ deleted: string }>(`/settings/${id}`, { method: "DELETE" });
+export const resetAllData = () =>
+  fetchAPI<{ reset: boolean }>("/settings/reset-all", { method: "POST" });
 
 // ==== Attack plans ====
 
@@ -297,6 +301,16 @@ export const getKnowledgeSummary = () =>
 export const listDoctrine = (category?: string) =>
   fetchAPI<{ entries: DoctrineEntry[]; total: number }>(
     category ? `/knowledge/doctrine?category=${category}` : "/knowledge/doctrine",
+  );
+export const renameDoctrine = (entry_id: string, name: string) =>
+  fetchAPI<{ entry_id: string; name: string; updated_at: string }>(
+    `/knowledge/doctrine/${entry_id}/name`,
+    { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) },
+  );
+export const renamePlaybook = (playbook_id: string, name: string) =>
+  fetchAPI<{ playbook_id: string; name: string }>(
+    `/defense-playbooks/${playbook_id}/name`,
+    { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) },
   );
 export const listPatterns = () =>
   fetchAPI<{ patterns: AttackPattern[]; total: number }>("/knowledge/patterns");
