@@ -62,6 +62,7 @@ class MatchResult:
     ai_takeaways: list[AITakeaway] = field(default_factory=list)
     created_at: str = ""
     analysis_completed_at: str | None = None
+    brain_version_id: str | None = None      # set by training orchestrator (Feature 3)
 
     @staticmethod
     def compute_id(attack_plan_id: str, defense_playbook_id: str, settings_id: str) -> str:
@@ -75,6 +76,7 @@ class MatchResult:
             "attack_plan_id": self.attack_plan_id,
             "pattern_id": self.pattern_id,
             "defense_playbook_id": self.defense_playbook_id,
+            "brain_version_id": self.brain_version_id,
             "outcome": self.outcome.value,
             "fitness_score": self.fitness_score,
             "metrics": self.metrics.to_dict(),

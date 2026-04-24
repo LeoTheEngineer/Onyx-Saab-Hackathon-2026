@@ -1,18 +1,22 @@
 services:
   backend:
     build: ./backend
+    command: uvicorn src.infrastructure.api.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir /app/src
     ports:
       - "8000:8000"
     volumes:
       - ./data:/app/data
       - ./scenario:/app/scenario
       - ./research:/app/research
+      - ./backend/src:/app/src
+      - ./backend/scripts:/app/scripts
     env_file:
       - .env
     environment:
       - DATABASE_URL=sqlite:///data/simulations.db
       - SIMULATION_MAX_WORKERS=auto
       - LOG_LEVEL=INFO
+      - PYTHONDONTWRITEBYTECODE=1
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 10s
@@ -21,6 +25,8 @@ services:
 
   frontend:
     build: ./frontend
+    # Production mode: uses the image's `next build` artifacts and `next start`.
+    # No bind mounts — code edits require `docker compose up --build` to take effect.
     ports:
       - "3000:3000"
     environment:

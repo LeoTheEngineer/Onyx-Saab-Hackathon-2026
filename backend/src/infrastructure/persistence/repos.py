@@ -8,6 +8,9 @@ from datetime import datetime, timezone
 from src.domain.ports.knowledge_base import (
     AttackPatternRepositoryPort,
     AttackPlanRepositoryPort,
+    AttackSetRepositoryPort,
+    BrainRepositoryPort,
+    BrainVersionRepositoryPort,
     DefensePlaybookRepositoryPort,
     DoctrineRepositoryPort,
     KnowledgeBasePort,
@@ -16,6 +19,8 @@ from src.domain.ports.knowledge_base import (
 )
 from src.domain.value_objects.attack_pattern import AttackPattern
 from src.domain.value_objects.attack_plan import AttackPlan, AttackPlanSource
+from src.domain.value_objects.attack_set import AttackSet, AttackSetSource
+from src.domain.value_objects.brain import Brain, BrainStatus, BrainVersion
 from src.domain.value_objects.defense_playbook import DefensePlaybook, PlaybookSource
 from src.domain.value_objects.doctrine_entry import DoctrineEntry
 from src.domain.value_objects.match_result import (
@@ -30,6 +35,9 @@ from .database import get_session
 from .models import (
     AttackPatternModel,
     AttackPlanModel,
+    AttackSetModel,
+    BrainModel,
+    BrainVersionModel,
     DefensePlaybookModel,
     DoctrineEntryModel,
     MatchResultModel,
@@ -222,6 +230,126 @@ class SqlAttackPlanRepo(AttackPlanRepositoryPort):
             "tags": json.loads(m.tags_json or "[]"),
             "created_at": m.created_at,
         })
+
+
+# =======================================================================
+# Attack Sets
+# =======================================================================
+
+class SqlAttackSetRepo(AttackSetRepositoryPort):
+    def save(self, s: AttackSet) -> str:
+        session = get_session()
+        try:
+            existing = session.query(AttackSetModel).get(s.set_id)
+            if existing:
+                existing.name = s.name
+                existing.description = s.description
+                existing.source = s.source.value
+                existing.plan_ids_json = json.dumps(s.plan_ids)
+                existing.tags_json = json.dumps(s.tags)
+                existing.generator_prompt = s.generator_prompt
+            else:
+                session.add(AttackSetModel(
+                    set_id=s.set_id,
+                    settings_id=s.settings_id,
+                    name=s.name,
+                    description=s.description,
+                    source=s.source.value,
+                    plan_ids_json=json.dumps(s.plan_ids),
+                    tags_json=json.dumps(s.tags),
+                    generator_prompt=s.generator_prompt,
+                    created_at=s.created_at,
+                ))
+            session.commit()
+            return s.set_id
+        finally:
+            session.close()
+
+    def get(self, set_id: str) -> AttackSet | None:
+        session = get_session()
+        try:
+            m = session.query(AttackSetModel).get(set_id)
+            return self._to_domain(m) if m else None
+        finally:
+            session.close()
+
+    def list_by_settings(self, settings_id: str) -> list[AttackSet]:
+        session = get_session()
+        try:
+            return [
+                self._to_domain(m)
+                for m in session.query(AttackSetModel)
+                .filter_by(settings_id=settings_id)
+                .order_by(AttackSetModel.created_at.desc())
+                .all()
+            ]
+        finally:
+            session.close()
+
+    def count_by_settings(self, settings_id: str) -> int:
+        session = get_session()
+        try:
+            return session.query(AttackSetModel).filter_by(settings_id=settings_id).count()
+        finally:
+            session.close()
+
+    def add_plan(self, set_id: str, plan_id: str) -> bool:
+        session = get_session()
+        try:
+            m = session.query(AttackSetModel).get(set_id)
+            if not m:
+                return False
+            ids = json.loads(m.plan_ids_json or "[]")
+            if plan_id in ids:
+                return False
+            ids.append(plan_id)
+            m.plan_ids_json = json.dumps(ids)
+            session.commit()
+            return True
+        finally:
+            session.close()
+
+    def remove_plan(self, set_id: str, plan_id: str) -> bool:
+        session = get_session()
+        try:
+            m = session.query(AttackSetModel).get(set_id)
+            if not m:
+                return False
+            ids = json.loads(m.plan_ids_json or "[]")
+            if plan_id not in ids:
+                return False
+            ids = [i for i in ids if i != plan_id]
+            m.plan_ids_json = json.dumps(ids)
+            session.commit()
+            return True
+        finally:
+            session.close()
+
+    def delete(self, set_id: str) -> bool:
+        session = get_session()
+        try:
+            m = session.query(AttackSetModel).get(set_id)
+            if not m:
+                return False
+            session.delete(m)
+            session.commit()
+            return True
+        finally:
+            session.close()
+
+    @staticmethod
+    def _to_domain(m: AttackSetModel) -> AttackSet:
+        return AttackSet(
+            set_id=m.set_id,
+            settings_id=m.settings_id,
+            name=m.name,
+            description=m.description or "",
+            source=AttackSetSource(m.source),
+            plan_ids=json.loads(m.plan_ids_json or "[]"),
+            tags=json.loads(m.tags_json or "[]"),
+            generator_prompt=m.generator_prompt or "",
+            created_at=m.created_at,
+        )
 
 
 # =======================================================================
@@ -425,6 +553,7 @@ class SqlMatchResultRepo(MatchResultRepositoryPort):
                 attack_plan_id=match.attack_plan_id,
                 pattern_id=match.pattern_id,
                 defense_playbook_id=match.defense_playbook_id,
+                brain_version_id=match.brain_version_id,
                 outcome=match.outcome.value,
                 fitness_score=match.fitness_score,
                 metrics_json=json.dumps(match.metrics.to_dict()),
@@ -503,6 +632,56 @@ class SqlMatchResultRepo(MatchResultRepositoryPort):
         finally:
             session.close()
 
+    def aggregate_for_settings(self, settings_id: str) -> list[dict]:
+        """
+        Ultra-cheap aggregation source for the Progression page.
+
+        Returns only the columns needed to compute scorecards:
+            (match_id, attack_plan_id, defense_playbook_id,
+             outcome, fitness_score, total_civilian_casualties, capital_survived)
+
+        Notes:
+            - Skips event_log_json (megabytes per row in this hackathon DB).
+            - Skips ORDER BY — sorting by created_at on a huge table without
+              a covering index forces a full scan.
+            - Deliberately does NOT project `brain_version_id`. SQLite's
+              ALTER TABLE ADD COLUMN leaves existing rows "unmaterialized"
+              for the new column, which forces a full-row scan per row and
+              turns this query into a 30s+ hang on a 1 GB DB. Version
+              attribution is done via `defense_playbook_id` instead — every
+              non-overwrite training run produces a new playbook_id, so the
+              mapping is unambiguous in practice.
+        """
+        session = get_session()
+        try:
+            rows = (
+                session.query(
+                    MatchResultModel.match_id,
+                    MatchResultModel.attack_plan_id,
+                    MatchResultModel.defense_playbook_id,
+                    MatchResultModel.outcome,
+                    MatchResultModel.fitness_score,
+                    MatchResultModel.metrics_json,
+                )
+                .filter(MatchResultModel.settings_id == settings_id)
+                .all()
+            )
+            out: list[dict] = []
+            for r in rows:
+                metrics = json.loads(r.metrics_json) if r.metrics_json else {}
+                out.append({
+                    "match_id": r.match_id,
+                    "attack_plan_id": r.attack_plan_id,
+                    "defense_playbook_id": r.defense_playbook_id,
+                    "outcome": r.outcome,
+                    "fitness_score": r.fitness_score,
+                    "total_civilian_casualties": metrics.get("total_civilian_casualties", 0),
+                    "capital_survived": metrics.get("capital_survived", True),
+                })
+            return out
+        finally:
+            session.close()
+
     def list_summary_by_settings(
         self, settings_id: str, limit: int = 100,
     ) -> list[dict]:
@@ -523,6 +702,7 @@ class SqlMatchResultRepo(MatchResultRepositoryPort):
                     MatchResultModel.attack_plan_id,
                     MatchResultModel.pattern_id,
                     MatchResultModel.defense_playbook_id,
+                    MatchResultModel.brain_version_id,
                     MatchResultModel.outcome,
                     MatchResultModel.fitness_score,
                     MatchResultModel.metrics_json,
@@ -543,6 +723,7 @@ class SqlMatchResultRepo(MatchResultRepositoryPort):
                     "attack_plan_id": r.attack_plan_id,
                     "pattern_id": r.pattern_id,
                     "defense_playbook_id": r.defense_playbook_id,
+                    "brain_version_id": r.brain_version_id,
                     "outcome": r.outcome,
                     "fitness_score": r.fitness_score,
                     "total_civilian_casualties": metrics.get("total_civilian_casualties", 0),
@@ -566,6 +747,7 @@ class SqlMatchResultRepo(MatchResultRepositoryPort):
             attack_plan_id=m.attack_plan_id,
             pattern_id=m.pattern_id,
             defense_playbook_id=m.defense_playbook_id,
+            brain_version_id=m.brain_version_id,
             outcome=SimulationOutcome(m.outcome),
             fitness_score=m.fitness_score,
             metrics=SimulationMetrics(**json.loads(m.metrics_json)),
@@ -690,6 +872,223 @@ class SqlDoctrineRepo(DoctrineRepositoryPort):
 
 
 # =======================================================================
+# Brains
+# =======================================================================
+
+class SqlBrainRepo(BrainRepositoryPort):
+    def save(self, b: Brain) -> str:
+        session = get_session()
+        try:
+            existing = session.query(BrainModel).get(b.brain_id)
+            if existing:
+                existing.name = b.name
+                existing.description = b.description
+                existing.active_version_id = b.active_version_id
+                existing.parent_brain_id = b.parent_brain_id
+                existing.parent_version_id = b.parent_version_id
+                existing.status = b.status.value
+                existing.tags_json = json.dumps(b.tags)
+            else:
+                session.add(BrainModel(
+                    brain_id=b.brain_id,
+                    settings_id=b.settings_id,
+                    name=b.name,
+                    description=b.description,
+                    active_version_id=b.active_version_id,
+                    parent_brain_id=b.parent_brain_id,
+                    parent_version_id=b.parent_version_id,
+                    status=b.status.value,
+                    tags_json=json.dumps(b.tags),
+                    created_at=b.created_at,
+                ))
+            session.commit()
+            return b.brain_id
+        finally:
+            session.close()
+
+    def get(self, brain_id: str) -> Brain | None:
+        session = get_session()
+        try:
+            m = session.query(BrainModel).get(brain_id)
+            return self._to_domain(m) if m else None
+        finally:
+            session.close()
+
+    def list_by_settings(
+        self, settings_id: str, include_archived: bool = False,
+    ) -> list[Brain]:
+        session = get_session()
+        try:
+            q = session.query(BrainModel).filter_by(settings_id=settings_id)
+            if not include_archived:
+                q = q.filter(BrainModel.status != "archived")
+            return [self._to_domain(m) for m in
+                    q.order_by(BrainModel.created_at.desc()).all()]
+        finally:
+            session.close()
+
+    def count_by_settings(self, settings_id: str) -> int:
+        session = get_session()
+        try:
+            return session.query(BrainModel).filter_by(settings_id=settings_id).count()
+        finally:
+            session.close()
+
+    def set_active_version(self, brain_id: str, version_id: str | None) -> bool:
+        session = get_session()
+        try:
+            m = session.query(BrainModel).get(brain_id)
+            if not m:
+                return False
+            if version_id:
+                v = session.query(BrainVersionModel).get(version_id)
+                if not v or v.brain_id != brain_id:
+                    return False
+            m.active_version_id = version_id
+            m.status = "active" if version_id else "empty"
+            session.commit()
+            return True
+        finally:
+            session.close()
+
+    def delete(self, brain_id: str) -> bool:
+        session = get_session()
+        try:
+            m = session.query(BrainModel).get(brain_id)
+            if not m:
+                return False
+            session.delete(m)
+            session.commit()
+            return True
+        finally:
+            session.close()
+
+    @staticmethod
+    def _to_domain(m: BrainModel) -> Brain:
+        return Brain(
+            brain_id=m.brain_id,
+            settings_id=m.settings_id,
+            name=m.name,
+            description=m.description or "",
+            active_version_id=m.active_version_id,
+            parent_brain_id=m.parent_brain_id,
+            parent_version_id=m.parent_version_id,
+            status=BrainStatus(m.status or "empty"),
+            tags=json.loads(m.tags_json or "[]"),
+            created_at=m.created_at,
+        )
+
+
+class SqlBrainVersionRepo(BrainVersionRepositoryPort):
+    def save(self, v: BrainVersion) -> str:
+        session = get_session()
+        try:
+            existing = session.query(BrainVersionModel).get(v.version_id)
+            if existing:
+                existing.playbook_id = v.playbook_id
+                existing.doctrine_entry_ids_json = json.dumps(v.doctrine_entry_ids)
+                existing.training_job_id = v.training_job_id
+                existing.parent_version_id = v.parent_version_id
+                existing.notes = v.notes
+                existing.scorecard_json = json.dumps(v.scorecard)
+            else:
+                session.add(BrainVersionModel(
+                    version_id=v.version_id,
+                    brain_id=v.brain_id,
+                    settings_id=v.settings_id,
+                    version_number=v.version_number,
+                    playbook_id=v.playbook_id,
+                    doctrine_entry_ids_json=json.dumps(v.doctrine_entry_ids),
+                    training_job_id=v.training_job_id,
+                    parent_version_id=v.parent_version_id,
+                    notes=v.notes,
+                    scorecard_json=json.dumps(v.scorecard),
+                    created_at=v.created_at,
+                ))
+            session.commit()
+            return v.version_id
+        finally:
+            session.close()
+
+    def get(self, version_id: str) -> BrainVersion | None:
+        session = get_session()
+        try:
+            m = session.query(BrainVersionModel).get(version_id)
+            return self._to_domain(m) if m else None
+        finally:
+            session.close()
+
+    def list_by_brain(self, brain_id: str) -> list[BrainVersion]:
+        session = get_session()
+        try:
+            return [self._to_domain(m) for m in
+                    session.query(BrainVersionModel)
+                    .filter_by(brain_id=brain_id)
+                    .order_by(BrainVersionModel.version_number.asc())
+                    .all()]
+        finally:
+            session.close()
+
+    def latest_for_brain(self, brain_id: str) -> BrainVersion | None:
+        session = get_session()
+        try:
+            m = (session.query(BrainVersionModel)
+                 .filter_by(brain_id=brain_id)
+                 .order_by(BrainVersionModel.version_number.desc())
+                 .first())
+            return self._to_domain(m) if m else None
+        finally:
+            session.close()
+
+    def next_version_number(self, brain_id: str) -> int:
+        session = get_session()
+        try:
+            from sqlalchemy import func
+            row = (session.query(func.max(BrainVersionModel.version_number))
+                   .filter_by(brain_id=brain_id).scalar())
+            return (row or 0) + 1
+        finally:
+            session.close()
+
+    def list_by_playbook(self, playbook_id: str) -> list[BrainVersion]:
+        session = get_session()
+        try:
+            return [self._to_domain(m) for m in
+                    session.query(BrainVersionModel)
+                    .filter_by(playbook_id=playbook_id).all()]
+        finally:
+            session.close()
+
+    def delete(self, version_id: str) -> bool:
+        session = get_session()
+        try:
+            m = session.query(BrainVersionModel).get(version_id)
+            if not m:
+                return False
+            session.delete(m)
+            session.commit()
+            return True
+        finally:
+            session.close()
+
+    @staticmethod
+    def _to_domain(m: BrainVersionModel) -> BrainVersion:
+        return BrainVersion(
+            version_id=m.version_id,
+            brain_id=m.brain_id,
+            settings_id=m.settings_id,
+            version_number=m.version_number,
+            playbook_id=m.playbook_id,
+            doctrine_entry_ids=json.loads(m.doctrine_entry_ids_json or "[]"),
+            training_job_id=m.training_job_id,
+            parent_version_id=m.parent_version_id,
+            notes=m.notes or "",
+            scorecard=json.loads(m.scorecard_json or "{}"),
+            created_at=m.created_at,
+        )
+
+
+# =======================================================================
 # Aggregator
 # =======================================================================
 
@@ -698,6 +1097,9 @@ class SqlKnowledgeBase(KnowledgeBasePort):
         self.settings = SqlSettingsRepo()
         self.attack_plans = SqlAttackPlanRepo()
         self.attack_patterns = SqlAttackPatternRepo()
+        self.attack_sets = SqlAttackSetRepo()
+        self.brains = SqlBrainRepo()
+        self.brain_versions = SqlBrainVersionRepo()
         self.defense_playbooks = SqlDefensePlaybookRepo()
         self.match_results = SqlMatchResultRepo()
         self.doctrine = SqlDoctrineRepo()

@@ -74,7 +74,7 @@ async def generate_attack_plan_with_claude(prompt: str) -> AttackPlan:
     if not api_key:
         raise ValueError("ANTHROPIC_API_KEY not set")
 
-    model = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-6")
+    model = os.environ.get("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001")
 
     async with httpx.AsyncClient(timeout=60.0) as client:
         response = await client.post(

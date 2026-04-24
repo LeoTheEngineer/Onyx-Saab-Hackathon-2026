@@ -4,6 +4,8 @@ from abc import ABC, abstractmethod
 
 from ..value_objects.attack_pattern import AttackPattern
 from ..value_objects.attack_plan import AttackPlan
+from ..value_objects.attack_set import AttackSet
+from ..value_objects.brain import Brain, BrainVersion
 from ..value_objects.defense_playbook import DefensePlaybook
 from ..value_objects.doctrine_entry import DoctrineEntry
 from ..value_objects.match_result import MatchResult
@@ -89,6 +91,57 @@ class MatchResultRepositoryPort(ABC):
     ) -> list[MatchResult]: ...
 
 
+class AttackSetRepositoryPort(ABC):
+    @abstractmethod
+    def save(self, attack_set: AttackSet) -> str: ...
+    @abstractmethod
+    def get(self, set_id: str) -> AttackSet | None: ...
+    @abstractmethod
+    def list_by_settings(self, settings_id: str) -> list[AttackSet]: ...
+    @abstractmethod
+    def count_by_settings(self, settings_id: str) -> int: ...
+    @abstractmethod
+    def add_plan(self, set_id: str, plan_id: str) -> bool: ...
+    @abstractmethod
+    def remove_plan(self, set_id: str, plan_id: str) -> bool: ...
+    @abstractmethod
+    def delete(self, set_id: str) -> bool: ...
+
+
+class BrainRepositoryPort(ABC):
+    @abstractmethod
+    def save(self, brain: Brain) -> str: ...
+    @abstractmethod
+    def get(self, brain_id: str) -> Brain | None: ...
+    @abstractmethod
+    def list_by_settings(
+        self, settings_id: str, include_archived: bool = False,
+    ) -> list[Brain]: ...
+    @abstractmethod
+    def count_by_settings(self, settings_id: str) -> int: ...
+    @abstractmethod
+    def set_active_version(self, brain_id: str, version_id: str | None) -> bool: ...
+    @abstractmethod
+    def delete(self, brain_id: str) -> bool: ...
+
+
+class BrainVersionRepositoryPort(ABC):
+    @abstractmethod
+    def save(self, version: BrainVersion) -> str: ...
+    @abstractmethod
+    def get(self, version_id: str) -> BrainVersion | None: ...
+    @abstractmethod
+    def list_by_brain(self, brain_id: str) -> list[BrainVersion]: ...
+    @abstractmethod
+    def latest_for_brain(self, brain_id: str) -> BrainVersion | None: ...
+    @abstractmethod
+    def next_version_number(self, brain_id: str) -> int: ...
+    @abstractmethod
+    def list_by_playbook(self, playbook_id: str) -> list[BrainVersion]: ...
+    @abstractmethod
+    def delete(self, version_id: str) -> bool: ...
+
+
 class DoctrineRepositoryPort(ABC):
     @abstractmethod
     def save(self, entry: DoctrineEntry) -> str: ...
@@ -114,6 +167,9 @@ class KnowledgeBasePort(ABC):
     settings: SettingsRepositoryPort
     attack_plans: AttackPlanRepositoryPort
     attack_patterns: AttackPatternRepositoryPort
+    attack_sets: AttackSetRepositoryPort
+    brains: BrainRepositoryPort
+    brain_versions: BrainVersionRepositoryPort
     defense_playbooks: DefensePlaybookRepositoryPort
     match_results: MatchResultRepositoryPort
     doctrine: DoctrineRepositoryPort

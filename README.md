@@ -246,7 +246,7 @@ air_denial_score              # fraction of enemy sorties that failed
 | Simulation engine | Python 3.12, pure stdlib, `ProcessPoolExecutor` parallelism |
 | Backend API | FastAPI, Pydantic, SQLAlchemy (SQLite) |
 | Frontend | Next.js 16, React, TypeScript, Canvas 2D |
-| LLM | Claude Sonnet 4.6 via Anthropic API |
+| LLM | Claude Haiku 4.5 (`claude-haiku-4-5-20251001`) via Anthropic API |
 | Deployment | Docker Compose (2 services) |
 | Architecture | Hexagonal (Ports & Adapters) — domain has zero external dependencies |
 

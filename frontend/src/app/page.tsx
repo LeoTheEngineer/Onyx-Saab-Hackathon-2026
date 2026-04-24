@@ -4,21 +4,57 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Header } from "@/components/mil/Header";
 import { Panel, MetricRow } from "@/components/mil/Panel";
-import { getActiveSettings, getKnowledgeSummary, type SettingsDetail } from "@/lib/api";
+import { useMounted } from "@/components/mil/useMounted";
+import {
+  getActiveSettings,
+  getKnowledgeSummary,
+  getLeaderboard,
+  listTrainingJobs,
+  type LeaderboardRow,
+  type SettingsDetail,
+  type TrainingJob,
+} from "@/lib/api";
+
+function fmtRelative(iso: string): string {
+  const d = new Date(iso);
+  const ms = Date.now() - d.getTime();
+  if (ms < 60_000) return `${Math.round(ms / 1000)}s ago`;
+  if (ms < 3600_000) return `${Math.round(ms / 60_000)}m ago`;
+  if (ms < 86400_000) return `${Math.round(ms / 3600_000)}h ago`;
+  return iso.substring(0, 10);
+}
 
 export default function Home() {
+  const mounted = useMounted();
   const [settings, setSettings] = useState<SettingsDetail | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [board, setBoard] = useState<LeaderboardRow[]>([]);
+  const [lastJob, setLastJob] = useState<TrainingJob | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    Promise.all([getActiveSettings(), getKnowledgeSummary()])
-      .then(([s, kb]) => {
+    Promise.all([
+      getActiveSettings(),
+      getKnowledgeSummary(),
+      getLeaderboard(),
+      listTrainingJobs(),
+    ])
+      .then(([s, kb, lb, jobs]) => {
         setSettings(s);
         setCounts(kb.counts);
+        setBoard(lb.rows);
+        const completed = jobs.jobs.filter(
+          (j) => j.status === "completed" && j.completed_at,
+        );
+        completed.sort((a, b) =>
+          (b.completed_at ?? "").localeCompare(a.completed_at ?? ""),
+        );
+        setLastJob(completed[0] ?? null);
       })
       .catch((e) => setError(String(e)));
   }, []);
+
+  const top = board[0] ?? null;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -37,30 +73,72 @@ export default function Home() {
           </div>
         )}
 
-        {/* Status cards */}
+        {/* Progress-oriented stat cards */}
         <div className="grid grid-cols-4 gap-4 mb-6">
-          <Panel title="ACTIVE SETTINGS">
-            <div className="text-sm mil-value-accent font-bold mb-1">
-              {settings?.name ?? "—"}
-            </div>
-            <div className="text-[10px] text-dim">{settings?.settings_id ?? ""}</div>
-          </Panel>
-          <Panel title="ATTACK PLANS">
-            <div className="text-3xl mil-value-accent font-bold">{counts.attack_plans ?? 0}</div>
-            <div className="text-dim text-[10px]">
-              {counts.attack_patterns ?? 0} unique patterns
-            </div>
-          </Panel>
-          <Panel title="PLAYBOOKS">
-            <div className="text-3xl mil-value-accent font-bold">{counts.defense_playbooks ?? 0}</div>
-            <div className="text-dim text-[10px]">defensive doctrines</div>
-          </Panel>
-          <Panel title="KNOWLEDGE">
-            <div className="text-3xl mil-value-accent font-bold">{counts.doctrine_entries ?? 0}</div>
-            <div className="text-dim text-[10px]">
-              {counts.match_results ?? 0} match outcomes
-            </div>
-          </Panel>
+          <Link
+            href={top ? `/brains?id=${top.brain_id}` : "/brains"}
+            className="no-underline"
+          >
+            <Panel title="TOP BRAIN" className="hover:bg-surface-1 cursor-pointer transition-colors">
+              <div className="text-sm mil-value-accent font-bold mb-1">
+                {top?.brain_name ?? "—"}
+              </div>
+              <div className="text-[10px] text-dim">
+                {top
+                  ? `v${top.best_version_number} · ${top.matches} matches`
+                  : "no trained brains yet"}
+              </div>
+            </Panel>
+          </Link>
+
+          <Link href="/progression" className="no-underline">
+            <Panel title="BEST WIN RATE" className="hover:bg-surface-1 cursor-pointer transition-colors">
+              <div className="text-3xl mil-value-accent font-bold">
+                {top ? `${Math.round(top.win_rate * 100)}%` : "—"}
+              </div>
+              <div className="text-dim text-[10px]">
+                {top
+                  ? `${top.brain_name} v${top.best_version_number}`
+                  : "train a brain"}
+              </div>
+            </Panel>
+          </Link>
+
+          <Link
+            href={
+              lastJob?.result_brain_version_id && lastJob?.brain_id
+                ? `/brains?id=${lastJob.brain_id}&v=${lastJob.result_brain_version_id}`
+                : "/training"
+            }
+            className="no-underline"
+          >
+            <Panel title="LAST TRAINING" className="hover:bg-surface-1 cursor-pointer transition-colors">
+              <div className="text-sm mil-value-accent font-bold mb-1">
+                {lastJob && lastJob.result_summary
+                  ? `${lastJob.result_summary.wins ?? 0}/${lastJob.result_summary.total_matches ?? 0} wins`
+                  : "—"}
+              </div>
+              <div className="text-[10px] text-dim" suppressHydrationWarning>
+                {lastJob && lastJob.completed_at
+                  ? mounted
+                    ? fmtRelative(lastJob.completed_at)
+                    : lastJob.completed_at.substring(0, 10)
+                  : "no training yet"}
+              </div>
+            </Panel>
+          </Link>
+
+          <Link href="/brains" className="no-underline">
+            <Panel title="LIBRARY" className="hover:bg-surface-1 cursor-pointer transition-colors">
+              <div className="text-3xl mil-value-accent font-bold">
+                {counts.brains ?? 0}
+              </div>
+              <div className="text-dim text-[10px]">
+                brains · {counts.attack_sets ?? 0} sets ·{" "}
+                {counts.attack_plans ?? 0} plans
+              </div>
+            </Panel>
+          </Link>
         </div>
 
         {/* What this is */}
@@ -122,66 +200,71 @@ export default function Home() {
           <h2 className="mil-heading text-sm mb-3">TYPICAL WORKFLOWS</h2>
 
           <div className="grid grid-cols-2 gap-4">
-            <Panel title="WORKFLOW A — TRAIN FROM SCRATCH">
+            <Panel title="A — FIRST TRAINING RUN">
               <ol className="text-xs text-dim space-y-2 list-decimal list-inside leading-relaxed">
                 <li>
-                  Go to <Link href="/training" className="text-accent">Train</Link>. In the left
-                  <span className="text-foreground"> Generate Attacks </span> panel, create a
-                  batch (Random × 8 or Random × 16).
+                  Go to <Link href="/attacks" className="text-accent">Attacks</Link>.
+                  Create a set ("Bomber Saturation"), then generate 8 random plans into it.
                 </li>
                 <li>
-                  In the <span className="text-foreground">Start Training</span> panel, leave
-                  playbook as <span className="font-mono text-[11px]">[NEW]</span> so the LLM
-                  generates one from current doctrine.
+                  Go to <Link href="/brains" className="text-accent">Brains</Link>.
+                  Create a brain ("Capital Sentinel").
                 </li>
-                <li>Press <span className="text-accent">TRAIN ON N PLANS</span>. A background job runs.</li>
                 <li>
-                  When done, go to <Link href="/knowledge" className="text-accent">Knowledge</Link> to
-                  see new doctrine entries and the generated playbook.
+                  Go to <Link href="/training" className="text-accent">Train</Link>.
+                  Pick the brain, pick the set, leave save mode on{" "}
+                  <span className="text-foreground">New version</span>. Press TRAIN.
+                </li>
+                <li>
+                  Result card links you straight to the new version in /brains.
                 </li>
               </ol>
             </Panel>
 
-            <Panel title="WORKFLOW B — TEST AGAINST A SPECIFIC ATTACK">
+            <Panel title="B — TRAIN HARDER, SEE PROGRESSION">
               <ol className="text-xs text-dim space-y-2 list-decimal list-inside leading-relaxed">
                 <li>
-                  Go to <Link href="/training" className="text-accent">Train</Link>. Switch the
-                  generator to <span className="text-foreground">AI</span> and describe the
-                  attack shape (e.g., "bomber wave on capital with drone feint").
+                  Generate a second AI-crafted set in
+                  <Link href="/attacks" className="text-accent"> Attacks</Link> with a
+                  prompt that describes a different attack shape.
                 </li>
-                <li>Press <span className="text-accent">GENERATE VIA CLAUDE</span>.</li>
+                <li>Train the same brain on each set (one job per set).</li>
                 <li>
-                  Either train on it right away (the LLM will generate a defense playbook), OR
-                  go to <Link href="/evaluation" className="text-accent">Evaluate</Link> to test
-                  an existing playbook against it.
-                </li>
-                <li>
-                  After training, go back to <Link href="/evaluation" className="text-accent">Evaluate</Link> and
-                  run the same attack against the new playbook — see if defense improved.
+                  Open <Link href="/progression" className="text-accent">Progression</Link>.
+                  Pick the brain — chart shows one line per set; if learning is happening,
+                  lines trend up.
                 </li>
               </ol>
             </Panel>
 
-            <Panel title="WORKFLOW C — ROBUSTNESS STRESS TEST">
+            <Panel title="C — COMPARE STRATEGIES">
               <ol className="text-xs text-dim space-y-2 list-decimal list-inside leading-relaxed">
-                <li>Generate 3–5 varied random batches in <Link href="/training" className="text-accent">Train</Link>.</li>
-                <li>Select all batches (hit SELECT ALL) and train one playbook against all of them.</li>
                 <li>
-                  Check per-plan outcomes in
-                  <Link href="/knowledge" className="text-accent"> Knowledge → Matches</Link>.
-                  A robust playbook wins against diverse attacks.
+                  In <Link href="/brains" className="text-accent">Brains</Link>, fork your
+                  trained brain into "Aggressive Variant".
+                </li>
+                <li>
+                  Train the fork in <Link href="/training" className="text-accent">Train</Link>{" "}
+                  with a different extra prompt ("prioritize standoff interception").
+                </li>
+                <li>
+                  In <Link href="/progression" className="text-accent">Progression → Compare</Link>,
+                  pick versions of each brain and one set. Bars show which one wins on which metric.
                 </li>
               </ol>
             </Panel>
 
-            <Panel title="WORKFLOW D — COMPARE PLAYBOOKS">
+            <Panel title="D — STRESS TEST A BRAIN">
               <ol className="text-xs text-dim space-y-2 list-decimal list-inside leading-relaxed">
-                <li>Run multiple training jobs — each produces a new playbook.</li>
                 <li>
-                  In <Link href="/evaluation" className="text-accent">Evaluate</Link>, run the
-                  same attack plan against each playbook (swap the playbook dropdown).
+                  Generate 3–5 sets of varied attack shapes in
+                  <Link href="/attacks" className="text-accent"> Attacks</Link>.
                 </li>
-                <li>The match IDs let you compare fitness scores in Knowledge.</li>
+                <li>Train the same brain on all of them (one run per set).</li>
+                <li>
+                  In <Link href="/progression" className="text-accent">Progression</Link>,
+                  a robust brain keeps every line high — not just one.
+                </li>
               </ol>
             </Panel>
           </div>
@@ -190,11 +273,15 @@ export default function Home() {
         <Panel title="WHERE IS EVERYTHING STORED">
           <div className="text-xs text-dim leading-relaxed space-y-1 mt-2">
             <MetricRow label="Database" value="SQLite at data/simulations.db" />
-            <MetricRow label="Tables" value="settings, attack_plans, attack_patterns, defense_playbooks, match_results, doctrine_entries, training_jobs" />
-            <MetricRow label="Scope" value="Everything is scoped to the active Settings row. Switching settings shows a different knowledge base." />
+            <MetricRow
+              label="Tables"
+              value="settings, attack_plans, attack_sets, attack_patterns, brains, brain_versions, defense_playbooks, match_results, doctrine_entries, training_jobs"
+            />
+            <MetricRow label="Scope" value="All data is per-settings. Switch settings to work on a different scenario." />
             <MetricRow label="Determinism" value="RNG seed = hash(attack_plan_id + defense_playbook_id + settings_id)" />
           </div>
         </Panel>
+
       </main>
     </div>
   );

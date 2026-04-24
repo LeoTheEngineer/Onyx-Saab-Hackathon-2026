@@ -16,12 +16,12 @@ class LLMResponse:
 
     @property
     def cost_usd(self) -> float:
-        """Rough Sonnet 4.6 pricing: $3/M input, $15/M output, cached 10% of input."""
+        """Rough Haiku 4.5 pricing: $1/M input, $5/M output, cached 10% of input."""
         fresh_in = max(0, self.input_tokens - self.cached_tokens)
         return (
-            fresh_in * 3.0 / 1_000_000
-            + self.cached_tokens * 0.30 / 1_000_000
-            + self.output_tokens * 15.0 / 1_000_000
+            fresh_in * 1.0 / 1_000_000
+            + self.cached_tokens * 0.10 / 1_000_000
+            + self.output_tokens * 5.0 / 1_000_000
         )
 
 

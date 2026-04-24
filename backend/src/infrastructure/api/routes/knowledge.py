@@ -14,7 +14,9 @@ router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 def _counts(kb, settings_id: str) -> dict:
     return {
         "attack_plans": kb.attack_plans.count_by_settings(settings_id),
+        "attack_sets": kb.attack_sets.count_by_settings(settings_id),
         "attack_patterns": kb.attack_patterns.count_by_settings(settings_id),
+        "brains": kb.brains.count_by_settings(settings_id),
         "defense_playbooks": kb.defense_playbooks.count_by_settings(settings_id),
         "match_results": kb.match_results.count_by_settings(settings_id),
         "doctrine_entries": kb.doctrine.count_active_by_settings(settings_id),

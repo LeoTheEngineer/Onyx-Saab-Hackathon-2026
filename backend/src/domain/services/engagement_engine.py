@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import random
 import uuid
+from collections import defaultdict
 
 import numpy as np
 
@@ -34,7 +35,11 @@ def resolve_engagements(
     Find pairs of airborne friendly/enemy aircraft within range via vectorized
     distance matrix, then resolve each pair through multi-round BVR exchange.
 
-    Each aircraft participates in at most one engagement per tick.
+    Each aircraft may initiate up to ``params.max_engagements_per_tick``
+    engagements per tick. With 5-minute ticks, a CAP fighter can realistically
+    vector onto and fire at more than one bandit — the single-engagement cap
+    of the old model produced "enemy flies past our vehicle" artifacts where
+    bombers slipped by defenders who had already shot at a different target.
     """
     params = params or EngagementParams()
     results: list[EngagementResult] = []
@@ -58,67 +63,106 @@ def resolve_engagements(
     dist_matrix = pairwise_distances(fa_pos, ea_pos)      # (F, E)
     in_range = dist_matrix <= engagement_range_km         # (F, E) bool
 
-    # Greedy pairing: for each friendly, pick nearest in-range enemy not yet engaged
-    engaged: set[str] = set()
-    # Sort friendly by the minimum in-range distance (closest engagements first)
-    # to avoid long-range pairings stealing a close enemy from a short-range one
-    priority_order = np.argsort(
-        np.where(in_range.any(axis=1),
-                 dist_matrix.min(axis=1, initial=np.inf, where=in_range),
-                 np.inf)
-    )
+    max_per_ac = max(1, params.max_engagements_per_tick)
+    engagement_counts: dict[str, int] = defaultdict(int)
+    # Track pairs already resolved to avoid repeating the same duel in one tick.
+    resolved_pairs: set[tuple[str, str]] = set()
 
-    for fi in priority_order:
-        attacker = airborne_friendly[int(fi)]
-        if attacker.id in engaged:
-            continue
-        if attacker.ammo_current == 0:
-            # Cannot initiate, may still be paired as defender
-            continue
-        # Candidates for this attacker: enemies in range, not yet engaged
-        cands = np.where(in_range[fi])[0]
-        cands = [int(j) for j in cands if airborne_enemy[int(j)].id not in engaged]
-        if not cands:
-            continue
-        # Pick closest
-        closest_j = min(cands, key=lambda j: dist_matrix[fi, j])
-        defender = airborne_enemy[closest_j]
+    for pass_num in range(max_per_ac):
+        # Recompute priority order each pass: aircraft with a close unengaged
+        # target this pass go first.
+        busy_this_pass: set[str] = set()
 
-        if attacker.ammo_current == 0 and defender.ammo_current == 0:
-            continue
+        priority_order = np.argsort(
+            np.where(
+                in_range.any(axis=1),
+                dist_matrix.min(axis=1, initial=np.inf, where=in_range),
+                np.inf,
+            )
+        )
 
-        result = _resolve_one(attacker, defender, rng, params, tick)
-        results.append(result)
-        engaged.add(attacker.id)
-        engaged.add(defender.id)
+        pass_had_work = False
 
-        events.append(Event(
-            type=EventType.ENGAGEMENT,
-            tick=tick,
-            payload={
-                "engagement_id": result.engagement_id,
-                "attacker_id": attacker.id,
-                "attacker_type": attacker.type.value,
-                "attacker_side": attacker.side.value,
-                "defender_id": defender.id,
-                "defender_type": defender.type.value,
-                "defender_side": defender.side.value,
-                "rounds": result.rounds_fought,
-                "missiles_fired": {
-                    "attacker": result.missiles_fired_attacker,
-                    "defender": result.missiles_fired_defender,
+        for fi in priority_order:
+            attacker = airborne_friendly[int(fi)]
+            if attacker.id in busy_this_pass:
+                continue
+            if engagement_counts[attacker.id] >= max_per_ac:
+                continue
+            if attacker.ammo_current == 0:
+                continue
+            if not attacker.is_alive:
+                continue
+
+            # Candidates: enemies in range, with remaining engagement budget,
+            # not already engaged this pass, and not the same pair as before.
+            cands_idx = np.where(in_range[fi])[0]
+            cands: list[int] = []
+            for j in cands_idx:
+                jj = int(j)
+                defender = airborne_enemy[jj]
+                if not defender.is_alive:
+                    continue
+                if defender.id in busy_this_pass:
+                    continue
+                if engagement_counts[defender.id] >= max_per_ac:
+                    continue
+                if (attacker.id, defender.id) in resolved_pairs:
+                    continue
+                cands.append(jj)
+
+            if not cands:
+                continue
+
+            closest_j = min(cands, key=lambda j: dist_matrix[fi, j])
+            defender = airborne_enemy[closest_j]
+
+            if attacker.ammo_current == 0 and defender.ammo_current == 0:
+                continue
+
+            range_km = float(dist_matrix[fi, closest_j])
+            result = _resolve_one(attacker, defender, rng, params, tick, range_km)
+            results.append(result)
+            pass_had_work = True
+
+            engagement_counts[attacker.id] += 1
+            engagement_counts[defender.id] += 1
+            busy_this_pass.add(attacker.id)
+            busy_this_pass.add(defender.id)
+            resolved_pairs.add((attacker.id, defender.id))
+
+            events.append(Event(
+                type=EventType.ENGAGEMENT,
+                tick=tick,
+                payload={
+                    "engagement_id": result.engagement_id,
+                    "attacker_id": attacker.id,
+                    "attacker_type": attacker.type.value,
+                    "attacker_side": attacker.side.value,
+                    "defender_id": defender.id,
+                    "defender_type": defender.type.value,
+                    "defender_side": defender.side.value,
+                    "rounds": result.rounds_fought,
+                    "range_km": round(float(dist_matrix[fi, closest_j]), 1),
+                    "pass": pass_num + 1,
+                    "missiles_fired": {
+                        "attacker": result.missiles_fired_attacker,
+                        "defender": result.missiles_fired_defender,
+                    },
+                    "outcomes": {
+                        "attacker": result.attacker_outcome.value,
+                        "defender": result.defender_outcome.value,
+                    },
+                    "damage": {
+                        "attacker": result.attacker_damage.value,
+                        "defender": result.defender_damage.value,
+                    },
+                    "position_km": [attacker.position.x_km, attacker.position.y_km],
                 },
-                "outcomes": {
-                    "attacker": result.attacker_outcome.value,
-                    "defender": result.defender_outcome.value,
-                },
-                "damage": {
-                    "attacker": result.attacker_damage.value,
-                    "defender": result.defender_damage.value,
-                },
-                "position_km": [attacker.position.x_km, attacker.position.y_km],
-            },
-        ))
+            ))
+
+        if not pass_had_work:
+            break
 
     return results, events
 
@@ -129,8 +173,9 @@ def _resolve_one(
     rng: random.Random,
     params: EngagementParams,
     tick: int,
+    range_km: float,
 ) -> EngagementResult:
-    """Multi-round BVR exchange between two aircraft."""
+    """Multi-round BVR exchange between two aircraft at ``range_km``."""
     eng_id = "eng-" + uuid.uuid4().hex[:8]
     atk_fired = 0
     def_fired = 0
@@ -148,7 +193,7 @@ def _resolve_one(
             attacker.ammo_current -= salvo
             atk_fired += salvo
 
-            eff_pk = _effective_pk(params, attacker, defender)
+            eff_pk = _effective_pk(params, attacker, defender, range_km)
             p_hit = 1.0 - (1.0 - eff_pk) ** salvo
             if rng.random() < p_hit:
                 damage = _roll_damage(rng, params)
@@ -171,7 +216,7 @@ def _resolve_one(
             defender.ammo_current -= salvo
             def_fired += salvo
 
-            eff_pk = _effective_pk(params, defender, attacker)
+            eff_pk = _effective_pk(params, defender, attacker, range_km)
             p_hit = 1.0 - (1.0 - eff_pk) ** salvo
             if rng.random() < p_hit:
                 damage = _roll_damage(rng, params)
@@ -207,8 +252,37 @@ def _resolve_one(
     )
 
 
-def _effective_pk(params: EngagementParams, shooter: Aircraft, target: Aircraft) -> float:
-    base = params.pk_optimal_range
+def _effective_pk(
+    params: EngagementParams,
+    shooter: Aircraft,
+    target: Aircraft,
+    range_km: float,
+) -> float:
+    """
+    Effective Pk blends: distance regime (WVR vs BVR edge), matchup advantage,
+    and countermeasures. Close-range shots are much more lethal than
+    max-range shots (matches real BVR doctrine).
+
+    - Inside ``wvr_range_km``: linear interpolate between ``pk_wvr`` and
+      ``pk_optimal_range`` as a function of distance.
+    - Between WVR and optimal (midpoint ~60% of max range): ``pk_optimal_range``.
+    - Between optimal and max range: linear interpolate to ``pk_max_range``.
+    """
+    max_range = max(params.engagement_range_km, 1.0)
+    wvr = max(min(params.wvr_range_km, max_range - 1.0), 1.0)
+    optimal_range = 0.60 * max_range
+
+    if range_km <= wvr:
+        # Close-in fight — WVR Pk, no distance penalty beyond that.
+        t = max(0.0, min(1.0, range_km / wvr))
+        base = params.pk_wvr * (1.0 - t) + params.pk_optimal_range * t
+    elif range_km <= optimal_range:
+        base = params.pk_optimal_range
+    else:
+        t = (range_km - optimal_range) / max(max_range - optimal_range, 1.0)
+        t = max(0.0, min(1.0, t))
+        base = params.pk_optimal_range * (1.0 - t) + params.pk_max_range * t
+
     matchup = shooter.combat_matchups.get(target.type.value, 0.5)
     blended = 0.5 * base + 0.5 * matchup
     blended -= params.cm_effectiveness

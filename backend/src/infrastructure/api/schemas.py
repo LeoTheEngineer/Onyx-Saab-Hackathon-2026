@@ -47,6 +47,48 @@ class AttackPlanResponse(BaseModel):
     created_at: str
 
 
+# ========== Attack Sets ==========
+
+class AttackSetResponse(BaseModel):
+    set_id: str
+    settings_id: str
+    name: str
+    description: str
+    source: str
+    plan_ids: list[str]
+    plan_count: int
+    tags: list[str]
+    generator_prompt: str
+    created_at: str
+
+
+class AttackSetDetailResponse(AttackSetResponse):
+    plans: list[AttackPlanResponse]
+
+
+class AttackSetListResponse(BaseModel):
+    sets: list[AttackSetResponse]
+
+
+class CreateAttackSetRequest(BaseModel):
+    name: str
+    description: str = ""
+    tags: list[str] = Field(default_factory=list)
+
+
+class UpdateAttackSetRequest(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    tags: list[str] | None = None
+
+
+class GenerateIntoSetRequest(BaseModel):
+    mode: str   # "random" | "ai"
+    count: int = 8
+    seed: int | None = None
+    prompt: str | None = None
+
+
 # ========== Defense Playbooks ==========
 
 class GenerateAIPlaybookRequest(BaseModel):
@@ -98,6 +140,16 @@ class StartTrainingRequest(BaseModel):
     extra_playbook_prompt: str = ""
 
 
+class TrainRequest(BaseModel):
+    brain_id: str
+    attack_set_id: str | None = None             # single-set (legacy)
+    attack_set_ids: list[str] | None = None      # multi-set (preferred)
+    save_mode: str = "new_version"               # new_version | overwrite | fork_brain
+    source_version_id: str | None = None
+    new_brain_name: str | None = None
+    extra_playbook_prompt: str = ""
+
+
 class TrainingJobResponse(BaseModel):
     job_id: str
     settings_id: str
@@ -108,6 +160,75 @@ class TrainingJobResponse(BaseModel):
     completed_at: str | None = None
     result_summary: dict | None = None
     error: str | None = None
+
+
+# ========== Brains ==========
+
+class BrainVersionResponse(BaseModel):
+    version_id: str
+    brain_id: str
+    settings_id: str
+    version_number: int
+    playbook_id: str
+    playbook_name: str = ""
+    doctrine_entry_count: int = 0
+    training_job_id: str | None = None
+    parent_version_id: str | None = None
+    notes: str = ""
+    scorecard: dict = Field(default_factory=dict)
+    created_at: str
+
+
+class BrainVersionDetailResponse(BrainVersionResponse):
+    doctrine_entry_ids: list[str] = Field(default_factory=list)
+    doctrine_entries: list[dict] = Field(default_factory=list)
+    playbook: dict | None = None
+    match_ids: list[str] = Field(default_factory=list)
+
+
+class BrainResponse(BaseModel):
+    brain_id: str
+    settings_id: str
+    name: str
+    description: str
+    active_version_id: str | None = None
+    active_version_number: int | None = None
+    parent_brain_id: str | None = None
+    parent_version_id: str | None = None
+    status: str
+    tags: list[str] = Field(default_factory=list)
+    total_versions: int = 0
+    best_win_rate: float | None = None
+    versions: list[BrainVersionResponse] = Field(default_factory=list)
+    created_at: str
+
+
+class BrainListResponse(BaseModel):
+    brains: list[BrainResponse]
+
+
+class BrainDetailResponse(BrainResponse):
+    active_version: BrainVersionDetailResponse | None = None
+
+
+class CreateBrainRequest(BaseModel):
+    name: str
+    description: str = ""
+    tags: list[str] = Field(default_factory=list)
+
+
+class UpdateBrainRequest(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    tags: list[str] | None = None
+    status: str | None = None
+
+
+class BranchBrainRequest(BaseModel):
+    source_brain_id: str
+    source_version_id: str
+    new_name: str
+    new_description: str = ""
 
 
 # ========== Knowledge Base ==========

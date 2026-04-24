@@ -124,25 +124,115 @@ export interface Replay {
   metrics: SimulationMetrics;
 }
 
+export type TrainingPhase =
+  | "simulating"
+  | "analyzing"
+  | "synthesizing"
+  | "finalizing"
+  | "done";
+
 export interface TrainingJob {
   job_id: string;
   settings_id: string;
   status: string;
+  phase?: TrainingPhase | null;
   progress_current: number;
   progress_total: number;
   started_at: string;
   completed_at: string | null;
+  brain_id?: string | null;
+  source_version_id?: string | null;
+  attack_set_id?: string | null;
+  result_brain_version_id?: string | null;
+  save_mode?: string | null;
   result_summary: {
     playbook_id?: string;
+    brain_id?: string;
+    brain_version_id?: string;
     matches_created?: string[];
     total_matches?: number;
     wins?: number;
     losses?: number;
     timeouts?: number;
     avg_fitness?: number;
+    scorecard?: BrainScorecard;
+    prev_scorecard?: BrainScorecard | null;
     doctrine_updates?: { additions: number; reinforcements: number; supersessions: number };
   } | null;
   error?: string | null;
+}
+
+export interface AttackSet {
+  set_id: string;
+  settings_id: string;
+  name: string;
+  description: string;
+  source: string;
+  plan_ids: string[];
+  plan_count: number;
+  tags: string[];
+  generator_prompt: string;
+  created_at: string;
+}
+
+export interface AttackSetDetail extends AttackSet {
+  plans: AttackPlan[];
+}
+
+export interface BrainScorecard {
+  matches?: number;
+  wins?: number;
+  losses?: number;
+  timeouts?: number;
+  win_rate?: number;
+  avg_fitness?: number;
+  avg_casualties?: number;
+  capital_survival_rate?: number;
+}
+
+export interface BrainVersion {
+  version_id: string;
+  brain_id: string;
+  settings_id: string;
+  version_number: number;
+  playbook_id: string;
+  playbook_name: string;
+  doctrine_entry_count: number;
+  training_job_id: string | null;
+  parent_version_id: string | null;
+  notes: string;
+  scorecard: BrainScorecard;
+  created_at: string;
+}
+
+export interface BrainVersionDetail extends BrainVersion {
+  doctrine_entry_ids: string[];
+  doctrine_entries: DoctrineEntry[];
+  playbook: DefensePlaybook | null;
+  match_ids: string[];
+}
+
+export interface Brain {
+  brain_id: string;
+  settings_id: string;
+  name: string;
+  description: string;
+  active_version_id: string | null;
+  active_version_number: number | null;
+  parent_brain_id: string | null;
+  parent_version_id: string | null;
+  status: "active" | "empty" | "archived";
+  tags: string[];
+  total_versions: number;
+  best_win_rate: number | null;
+  // Versions are now inlined by the API so version pickers can render
+  // immediately without a follow-up getBrain round-trip.
+  versions: BrainVersion[];
+  created_at: string;
+}
+
+export interface BrainDetail extends Brain {
+  active_version: BrainVersionDetail | null;
 }
 
 export interface AttackPattern {
@@ -221,6 +311,150 @@ export const generateAIAttack = (prompt: string) =>
 export const deleteAttackPlan = (id: string) =>
   fetchAPI<{ deleted: string }>(`/attack-plans/${id}`, { method: "DELETE" });
 
+// ==== Attack sets ====
+
+export const listAttackSets = () =>
+  fetchAPI<{ sets: AttackSet[] }>("/attack-sets");
+export const getAttackSet = (id: string) =>
+  fetchAPI<AttackSetDetail>(`/attack-sets/${id}`);
+export const createAttackSet = (params: {
+  name: string; description?: string; tags?: string[];
+}) =>
+  fetchAPI<AttackSet>("/attack-sets", {
+    method: "POST",
+    body: JSON.stringify({ description: "", tags: [], ...params }),
+  });
+export const updateAttackSet = (id: string, params: {
+  name?: string; description?: string; tags?: string[];
+}) =>
+  fetchAPI<AttackSet>(`/attack-sets/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(params),
+  });
+export const deleteAttackSet = (id: string) =>
+  fetchAPI<{ deleted: string }>(`/attack-sets/${id}`, { method: "DELETE" });
+export interface GenerateStartResponse {
+  status: "started" | "completed";
+  mode: "random" | "ai";
+  requested: number;
+  completed: number;
+  failed: number;
+  started_at?: string;
+  // Random mode returns the hydrated set; AI mode does not (poll for it).
+  set?: AttackSetDetail;
+}
+
+export const generateIntoSet = (id: string, params: {
+  mode: "random" | "ai"; count: number; seed?: number; prompt?: string;
+}) =>
+  fetchAPI<GenerateStartResponse>(`/attack-sets/${id}/generate`, {
+    method: "POST",
+    body: JSON.stringify(params),
+  });
+
+export interface GenerateStatus {
+  set_id: string;
+  in_progress: boolean;
+  requested: number;
+  completed: number;
+  failed: number;
+  remaining: number;
+  errors: string[];
+  mode: "ai" | "random" | null;
+  started_at: string | null;
+  finished_at: string | null;
+  current_plan_count: number;
+}
+
+export const getGenerateStatus = (id: string) =>
+  fetchAPI<GenerateStatus>(`/attack-sets/${id}/generate-status`);
+export const addPlanToSet = (setId: string, planId: string) =>
+  fetchAPI<AttackSet>(`/attack-sets/${setId}/plans/${planId}`, { method: "POST" });
+export const removePlanFromSet = (setId: string, planId: string) =>
+  fetchAPI<AttackSet>(`/attack-sets/${setId}/plans/${planId}`, { method: "DELETE" });
+
+// ==== Brains ====
+
+export const listBrains = (includeArchived = false) =>
+  fetchAPI<{ brains: Brain[] }>(
+    `/brains${includeArchived ? "?include_archived=true" : ""}`,
+  );
+export const getBrain = (id: string) =>
+  fetchAPI<BrainDetail>(`/brains/${id}`);
+export const createBrain = (params: { name: string; description?: string; tags?: string[] }) =>
+  fetchAPI<Brain>("/brains", {
+    method: "POST",
+    body: JSON.stringify({ description: "", tags: [], ...params }),
+  });
+export const updateBrain = (id: string, params: {
+  name?: string; description?: string; tags?: string[]; status?: string;
+}) =>
+  fetchAPI<Brain>(`/brains/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(params),
+  });
+export const deleteBrain = (id: string) =>
+  fetchAPI<{ ok: boolean; deleted_versions: number }>(`/brains/${id}`, {
+    method: "DELETE",
+  });
+export const activateBrainVersion = (brainId: string, versionId: string) =>
+  fetchAPI<{ ok: boolean; active_version_id: string }>(
+    `/brains/${brainId}/versions/${versionId}/activate`,
+    { method: "POST" },
+  );
+export const getBrainVersion = (brainId: string, versionId: string) =>
+  fetchAPI<BrainVersionDetail>(`/brains/${brainId}/versions/${versionId}`);
+export const deleteBrainVersion = (brainId: string, versionId: string) =>
+  fetchAPI<{ ok: boolean; deleted: string }>(
+    `/brains/${brainId}/versions/${versionId}`,
+    { method: "DELETE" },
+  );
+export const branchBrain = (params: {
+  source_brain_id: string;
+  source_version_id: string;
+  new_name: string;
+  new_description?: string;
+}) =>
+  fetchAPI<BrainDetail>("/brains/branch", {
+    method: "POST",
+    body: JSON.stringify({ new_description: "", ...params }),
+  });
+
+export interface BrainKnowledgeMatch {
+  match_id: string;
+  attack_plan_id: string;
+  defense_playbook_id: string;
+  outcome: string;
+  fitness_score: number;
+  total_civilian_casualties: number;
+  capital_survived: boolean;
+  version_number: number | null;
+}
+
+export interface BrainKnowledgePattern {
+  pattern_id: string;
+  canonical_description: string;
+  feature_tags: string[];
+  wave_count: number;
+  matches_against_brain: number;
+  wins_against_brain: number;
+  win_rate: number;
+  best_fitness: number;
+}
+
+export interface BrainKnowledge {
+  brain: Brain;
+  versions: BrainVersion[];
+  active_version_id: string | null;
+  doctrine_entries: DoctrineEntry[];
+  playbook: DefensePlaybook | null;
+  matches: BrainKnowledgeMatch[];
+  patterns: BrainKnowledgePattern[];
+}
+
+export const getBrainKnowledge = (brainId: string) =>
+  fetchAPI<BrainKnowledge>(`/brains/${brainId}/knowledge`);
+
 // ==== Defense playbooks ====
 
 export const listPlaybooks = () =>
@@ -270,10 +504,99 @@ export const startTraining = (params: {
     method: "POST",
     body: JSON.stringify(params),
   });
+
+export type SaveMode = "new_version" | "overwrite" | "fork_brain";
+
+export const train = (params: {
+  brain_id: string;
+  attack_set_id?: string;                // legacy single-set
+  attack_set_ids?: string[];             // preferred: one or more sets
+  save_mode?: SaveMode;
+  source_version_id?: string | null;
+  new_brain_name?: string | null;
+  extra_playbook_prompt?: string;
+}) =>
+  fetchAPI<{
+    job_id: string;
+    brain_id: string;
+    attack_set_id: string | null;
+    attack_set_ids: string[] | null;
+    save_mode: SaveMode;
+    progress_total: number;
+  }>("/training/train", {
+    method: "POST",
+    body: JSON.stringify({
+      save_mode: "new_version",
+      source_version_id: null,
+      new_brain_name: null,
+      extra_playbook_prompt: "",
+      ...params,
+    }),
+  });
+
 export const getTrainingJob = (id: string) =>
   fetchAPI<TrainingJob>(`/training/jobs/${id}`);
 export const listTrainingJobs = () =>
   fetchAPI<{ jobs: TrainingJob[] }>("/training/jobs");
+
+// ==== Progression ====
+
+export interface ProgressionVersionInfo {
+  version_id: string;
+  version_number: number;
+  created_at: string;
+  notes: string;
+}
+
+export interface ProgressionSetInfo {
+  set_id: string;
+  name: string;
+  plan_count: number;
+}
+
+export interface BrainProgression {
+  brain_id: string;
+  brain_name: string | null;
+  versions: ProgressionVersionInfo[];
+  attack_sets: ProgressionSetInfo[];
+  matrix: Record<string, Record<string, BrainScorecard>>;
+}
+
+export interface CompareColumn {
+  version_id: string;
+  brain_id: string;
+  brain_name: string;
+  version_number: number;
+  scorecard: BrainScorecard;
+}
+
+export interface CompareResponse {
+  attack_set_id: string | null;
+  attack_set_name: string | null;
+  columns: CompareColumn[];
+}
+
+export interface LeaderboardRow {
+  brain_id: string;
+  brain_name: string;
+  best_version_number: number;
+  active_version_number: number | null;
+  win_rate: number;
+  matches: number;
+  total_versions: number;
+}
+
+export const getBrainProgression = (brainId: string) =>
+  fetchAPI<BrainProgression>(`/progression/brains/${brainId}`);
+
+export const compareVersions = (versionIds: string[], attackSetId?: string) => {
+  const p = new URLSearchParams({ brain_version_ids: versionIds.join(",") });
+  if (attackSetId) p.set("attack_set_id", attackSetId);
+  return fetchAPI<CompareResponse>(`/progression/compare?${p}`);
+};
+
+export const getLeaderboard = () =>
+  fetchAPI<{ rows: LeaderboardRow[] }>("/progression/leaderboard");
 
 // ==== Knowledge ====
 

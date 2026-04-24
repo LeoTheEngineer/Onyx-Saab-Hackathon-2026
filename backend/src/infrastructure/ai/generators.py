@@ -58,9 +58,12 @@ listed above. Stay within the attacker's resource counts."""
         parsed["pattern_id"] = None
         parsed["source"] = AttackPlanSource.AI_GENERATED.value
         parsed["created_at"] = _now()
-        if "tags" not in parsed:
-            parsed["tags"] = []
-        parsed["tags"].append("ai_generated")
+        # Coerce potentially-null list to a real list (LLM may emit "tags": null)
+        tags = parsed.get("tags") or []
+        if not isinstance(tags, list):
+            tags = []
+        tags.append("ai_generated")
+        parsed["tags"] = tags
         return AttackPlan.from_dict(parsed)
 
 

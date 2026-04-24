@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(docker compose exec -T frontend ls /app/src/app/)",
+      "PowerShell(docker compose exec -T frontend ls /app/src/app/brains/)",
+      "PowerShell(docker compose logs frontend --tail 15)",
+      "PowerShell(docker compose exec -T frontend ls /app/node_modules/next/dist/docs/ 2>&1)",
+      "PowerShell(docker compose exec -T frontend sh -c \"cat /app/node_modules/next/dist/docs/01-app/03-api-reference/03-file-conventions/page.md | head -100\")",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\('brain:', d['brain_name']\\); print\\('versions:', len\\(d['versions']\\)\\); print\\('sets:', len\\(d['attack_sets']\\)\\); print\\('matrix keys:', len\\(d['matrix']\\)\\)\")",
+      "PowerShell(docker compose exec -T backend ls -lh /app/data/)",
+      "PowerShell(docker compose exec -T backend curl -s \"http://localhost:8000/api/v1/progression/brains/brn-bf-0f0012e396e4\" -o /tmp/p.json)",
+      "PowerShell(\\(Invoke-RestMethod -Uri \"http://localhost:8000/api/v1/attack-sets\"\\).sets | Select-Object set_id, name, plan_count | Format-Table -AutoSize)"
+    ]
+  }
+}

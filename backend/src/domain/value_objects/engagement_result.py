@@ -68,11 +68,19 @@ class EngagementResult:
 @dataclass(frozen=True)
 class EngagementParams:
     """Tunable parameters for the multi-step engagement engine."""
+    # BVR geometry — decoupled from Pk (range is a distance, not a probability)
+    engagement_range_km: float = 95.0      # max range at which a missile can be fired
+    wvr_range_km: float = 25.0             # within-visual-range threshold (gun/IR regime)
+    # Probability of kill at optimal BVR range (used as the Pk base)
     pk_optimal_range: float = 0.45
     pk_max_range: float = 0.15
     pk_wvr: float = 0.65
     missiles_per_salvo: int = 2
     max_rounds: int = 3
+    # How many distinct bandits a single aircraft may engage per tick.
+    # With 5-minute ticks, a fighter can realistically vector onto and shoot
+    # 1–2 targets sequentially before reset. Tunable via engagement_params.
+    max_engagements_per_tick: int = 2
     cm_effectiveness: float = 0.15
     ecm_effectiveness: float = 0.20
     maneuver_effectiveness: float = 0.10

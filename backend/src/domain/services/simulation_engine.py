@@ -238,11 +238,13 @@ def run_simulation(
         )
         tick_events.extend(move_events)
 
-        # 7. ENGAGE — multi-step BVR
+        # 7. ENGAGE — multi-step BVR.
+        # Range comes from an explicit parameter (km), independent of the Pk
+        # probability used for damage rolls.
         _, eng_events = resolve_engagements(
             friendly=friendly_aircraft,
             enemy=enemy_aircraft,
-            engagement_range_km=engagement_params.pk_optimal_range * 100 + 50,  # ~95km default
+            engagement_range_km=engagement_params.engagement_range_km,
             rng=rng,
             tick=tick,
             params=engagement_params,
@@ -452,11 +454,14 @@ def _build_aircraft(
 def _parse_engagement_params(settings: Settings) -> EngagementParams:
     ep = settings.engagement_params or {}
     return EngagementParams(
+        engagement_range_km=ep.get("engagement_range_km", 95.0),
+        wvr_range_km=ep.get("wvr_range_km", 25.0),
         pk_optimal_range=ep.get("pk_optimal_range", 0.45),
         pk_max_range=ep.get("pk_max_range", 0.15),
         pk_wvr=ep.get("pk_wvr", 0.65),
         missiles_per_salvo=ep.get("missiles_per_salvo", 2),
         max_rounds=ep.get("max_rounds", 3),
+        max_engagements_per_tick=ep.get("max_engagements_per_tick", 2),
         cm_effectiveness=ep.get("cm_effectiveness", 0.15),
         ecm_effectiveness=ep.get("ecm_effectiveness", 0.20),
         maneuver_effectiveness=ep.get("maneuver_effectiveness", 0.10),

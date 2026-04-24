@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Header } from "@/components/mil/Header";
 import { Panel, MetricRow } from "@/components/mil/Panel";
+import { TypeToConfirm } from "@/components/mil/TypeToConfirm";
 import {
   activateSettings,
   createSettingsFromScenario,
@@ -20,6 +21,7 @@ export default function SettingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [newName, setNewName] = useState("Boreal Passage — Custom");
+  const [confirmDelete, setConfirmDelete] = useState<Settings | null>(null);
 
   const refresh = async () => {
     try {
@@ -55,7 +57,6 @@ export default function SettingsPage() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm("Delete these settings? (Associated match results will remain but orphaned.)")) return;
     try {
       await deleteSettings(id);
       await refresh();
@@ -105,7 +106,7 @@ export default function SettingsPage() {
                           <button onClick={() => handleActivate(s.settings_id)}
                                   className="mil-btn mil-btn-sm">ACTIVATE</button>
                         )}
-                        <button onClick={() => handleDelete(s.settings_id)}
+                        <button onClick={() => setConfirmDelete(s)}
                                 className="mil-btn mil-btn-sm mil-btn-danger">DEL</button>
                       </div>
                     </td>
@@ -168,6 +169,25 @@ export default function SettingsPage() {
             )}
           </Panel>
         </div>
+
+        <TypeToConfirm
+          open={confirmDelete !== null}
+          expected={confirmDelete?.name ?? ""}
+          title="Delete settings"
+          description={
+            <>
+              This will delete the <span className="text-foreground">{confirmDelete?.name}</span>{" "}
+              settings row. Match results, brains, and playbooks scoped to it remain
+              in the database but become orphaned. Cannot be undone.
+            </>
+          }
+          onConfirm={async () => {
+            if (confirmDelete) {
+              await handleDelete(confirmDelete.settings_id);
+            }
+          }}
+          onClose={() => setConfirmDelete(null)}
+        />
       </main>
     </div>
   );

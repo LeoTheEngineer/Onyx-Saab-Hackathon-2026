@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(echo \"exit: $?\")",
+      "Bash(curl -s http://localhost:3000/training -o /tmp/training.html)",
+      "Read(//tmp/**)",
+      "Bash(netstat -ano)",
+      "Bash(tasklist //FI \"PID eq 39456\")",
+      "Bash(tasklist //FI \"PID eq 40404\")",
+      "Bash(docker compose *)",
+      "Bash(curl -v --max-time 8 http://localhost:3000)",
+      "Bash(docker exec *)",
+      "Bash(curl -v --max-time 6 http://127.0.0.1:3000)",
+      "Bash(tasklist)",
+      "Bash(wsl --list --verbose)",
+      "Bash(taskkill //F //IM \"Docker Desktop.exe\" //IM \"com.docker.backend.exe\" //IM \"com.docker.build.exe\" //IM \"docker-agent.exe\" //IM \"docker-sandbox.exe\")",
+      "Bash(wsl --shutdown)"
+    ]
+  }
+}

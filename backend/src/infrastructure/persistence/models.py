@@ -34,6 +34,19 @@ class AttackPlanModel(DBBase):
     created_at = Column(String, nullable=False)
 
 
+class AttackSetModel(DBBase):
+    __tablename__ = "attack_sets"
+    set_id = Column(String, primary_key=True)
+    settings_id = Column(String, nullable=False, index=True)
+    name = Column(String, nullable=False)
+    description = Column(Text, nullable=True)
+    source = Column(String, nullable=False)
+    plan_ids_json = Column(Text, nullable=False, default="[]")
+    tags_json = Column(Text, nullable=True)
+    generator_prompt = Column(Text, nullable=True)
+    created_at = Column(String, nullable=False)
+
+
 class AttackPatternModel(DBBase):
     __tablename__ = "attack_patterns"
     pattern_id = Column(String, primary_key=True)
@@ -73,6 +86,7 @@ class MatchResultModel(DBBase):
     attack_plan_id = Column(String, nullable=False, index=True)
     pattern_id = Column(String, nullable=False, index=True)
     defense_playbook_id = Column(String, nullable=False, index=True)
+    brain_version_id = Column(String, nullable=True, index=True)
     outcome = Column(String, nullable=False)
     fitness_score = Column(Float, nullable=False, index=True)
     metrics_json = Column(Text, nullable=False)
@@ -81,6 +95,35 @@ class MatchResultModel(DBBase):
     ai_takeaways_json = Column(Text, nullable=True)
     created_at = Column(String, nullable=False)
     analysis_completed_at = Column(String, nullable=True)
+
+
+class BrainModel(DBBase):
+    __tablename__ = "brains"
+    brain_id = Column(String, primary_key=True)
+    settings_id = Column(String, nullable=False, index=True)
+    name = Column(String, nullable=False)
+    description = Column(Text, nullable=True)
+    active_version_id = Column(String, nullable=True, index=True)
+    parent_brain_id = Column(String, nullable=True)
+    parent_version_id = Column(String, nullable=True)
+    status = Column(String, nullable=False, default="empty", index=True)
+    tags_json = Column(Text, nullable=True)
+    created_at = Column(String, nullable=False)
+
+
+class BrainVersionModel(DBBase):
+    __tablename__ = "brain_versions"
+    version_id = Column(String, primary_key=True)
+    brain_id = Column(String, nullable=False, index=True)
+    settings_id = Column(String, nullable=False, index=True)
+    version_number = Column(Integer, nullable=False)
+    playbook_id = Column(String, nullable=False, index=True)
+    doctrine_entry_ids_json = Column(Text, nullable=False, default="[]")
+    training_job_id = Column(String, nullable=True, index=True)
+    parent_version_id = Column(String, nullable=True)
+    notes = Column(Text, nullable=True)
+    scorecard_json = Column(Text, nullable=True)
+    created_at = Column(String, nullable=False)
 
 
 class DoctrineEntryModel(DBBase):
@@ -112,6 +155,16 @@ class TrainingJobModel(DBBase):
     started_at = Column(String, nullable=False)
     completed_at = Column(String, nullable=True)
     error_message = Column(Text, nullable=True)
+    # Feature 3 — brain/set-aware fields. Nullable for legacy job rows.
+    brain_id = Column(String, nullable=True, index=True)
+    source_version_id = Column(String, nullable=True)
+    attack_set_id = Column(String, nullable=True, index=True)
+    result_brain_version_id = Column(String, nullable=True, index=True)
+    save_mode = Column(String, nullable=True)
+    # Phase within a running job: simulating | analyzing | synthesizing | finalizing
+    # progress_current/total are reused per-phase (e.g. analyses completed within
+    # the analyzing phase), so the UI can show meaningful intermediate progress.
+    phase = Column(String, nullable=True)
 
 
 class EvaluationConversationModel(DBBase):

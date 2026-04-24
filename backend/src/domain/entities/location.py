@@ -231,6 +231,48 @@ class Location:
 
         return None
 
+    @property
+    def health_fraction(self) -> float:
+        """
+        Normalized 0..1 health for UI display. Based on how close the location
+        is to its destruction threshold for each weapon type plus casualty
+        proportion for cities. 1.0 = pristine, 0.0 = destroyed.
+        """
+        if self.is_destroyed:
+            return 0.0
+
+        # Find the minimum "ratio to destruction" across all one-shot
+        # DESTROY_LOCATION thresholds that match weapon hits received.
+        worst_progress = 0.0
+        for threshold in self.thresholds:
+            if threshold.repeatable:
+                continue
+            has_destroy = any(
+                e.type == LocationEffectType.DESTROY_LOCATION for e in threshold.effects
+            )
+            if not has_destroy:
+                continue
+            hits = self.weapon_hits.get(threshold.weapon_type.value, 0)
+            progress = min(1.0, hits / max(threshold.threshold_count, 1))
+            worst_progress = max(worst_progress, progress)
+
+        # For cities, also factor in casualty fraction so health tracks human cost.
+        if self.is_city and self.population > 0:
+            casualty_fraction = min(1.0, self.casualties / max(self.population, 1))
+            worst_progress = max(worst_progress, casualty_fraction)
+
+        # Launch-disabled airfields aren't "destroyed" but are severely degraded.
+        if self.is_base and self.is_launch_disabled:
+            worst_progress = max(worst_progress, 0.75)
+
+        # Capability multipliers degrade bases gradually.
+        if self.is_base:
+            cap_loss = 1.0 - min(1.0, self.launch_capacity_multiplier)
+            refuel_loss = 1.0 - min(1.0, self.refuel_rate_multiplier)
+            worst_progress = max(worst_progress, 0.5 * cap_loss, 0.5 * refuel_loss)
+
+        return max(0.0, 1.0 - worst_progress)
+
     def to_dict(self) -> dict:
         return {
             "id": self.id,
@@ -243,6 +285,8 @@ class Location:
             "is_destroyed": self.is_destroyed,
             "is_launch_disabled": self.is_launch_disabled,
             "is_operational": self.is_operational,
+            "is_capital": self.is_capital,
+            "health_fraction": round(self.health_fraction, 3),
             "casualty_multiplier": round(self.casualty_multiplier, 3),
             "launch_capacity_multiplier": round(self.launch_capacity_multiplier, 3),
             "refuel_rate_multiplier": round(self.refuel_rate_multiplier, 3),

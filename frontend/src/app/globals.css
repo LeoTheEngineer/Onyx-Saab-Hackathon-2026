@@ -391,3 +391,9 @@ body {
 .bg-surface-0 { background: var(--surface-0); }
 .bg-surface-1 { background: var(--surface-1); }
 .bg-surface-2 { background: var(--surface-2); }
+
+/* Indeterminate progress bar (synthesizing/finalizing phases) */
+@keyframes mil-indeterminate {
+  0%   { left: -30%; }
+  100% { left: 100%; }
+}

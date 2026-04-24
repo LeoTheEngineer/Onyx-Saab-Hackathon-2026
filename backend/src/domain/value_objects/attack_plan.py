@@ -100,29 +100,44 @@ class AttackPlan:
 
     @staticmethod
     def from_dict(data: dict) -> "AttackPlan":
+        # Defensive: LLM responses can include explicit `null` for optional
+        # dict/list fields (e.g. "abort_conditions": null). `dict.get(k, default)`
+        # only returns `default` when the key is missing — if the value is
+        # explicitly None, it returns None. So we coerce with `or {}` / `or []`.
         actions: list[AttackAction] = []
-        for a in data.get("actions", []):
+        for a in (data.get("actions") or []):
             target = None
-            if a.get("target"):
-                t = a["target"]
+            target_raw = a.get("target")
+            if target_raw:
+                t = target_raw if isinstance(target_raw, dict) else {}
                 target = AttackTarget(
                     type=t.get("type", "position"),
                     id=t.get("id"),
                     x_km=t.get("x_km"),
                     y_km=t.get("y_km"),
                 )
-            ab = a.get("abort_conditions", {})
+            ab = a.get("abort_conditions") or {}
+            # All numeric / scalar defaults use `... or default` so that an
+            # explicit null from the LLM is coerced, not passed through as None.
             actions.append(
                 AttackAction(
-                    tick=a["tick"],
-                    type=AttackActionType(a["type"]),
-                    aircraft_type=a.get("aircraft_type", "all"),
-                    count=a.get("count", 0),
+                    tick=int(a.get("tick") or 0),
+                    type=AttackActionType(a.get("type") or "launch"),
+                    aircraft_type=a.get("aircraft_type") or "all",
+                    count=int(a.get("count") or 0),
                     from_base=a.get("from_base"),
                     target=target,
                     abort_conditions=AbortConditions(
-                        p_success_threshold=ab.get("p_success_threshold", 0.35),
-                        jettison_weapons_on_abort=ab.get("jettison_weapons_on_abort", True),
+                        p_success_threshold=(
+                            ab.get("p_success_threshold")
+                            if ab.get("p_success_threshold") is not None
+                            else 0.35
+                        ),
+                        jettison_weapons_on_abort=(
+                            ab.get("jettison_weapons_on_abort")
+                            if ab.get("jettison_weapons_on_abort") is not None
+                            else True
+                        ),
                     ),
                 )
             )
@@ -131,9 +146,9 @@ class AttackPlan:
             settings_id=data.get("settings_id", ""),
             pattern_id=data.get("pattern_id"),
             name=data.get("name", "Unnamed"),
-            description=data.get("description", ""),
-            source=AttackPlanSource(data.get("source", "custom")),
+            description=data.get("description") or "",
+            source=AttackPlanSource(data.get("source") or "custom"),
             actions=sorted(actions, key=lambda x: x.tick),
-            tags=data.get("tags", []),
+            tags=data.get("tags") or [],
             created_at=data.get("created_at", ""),
         )

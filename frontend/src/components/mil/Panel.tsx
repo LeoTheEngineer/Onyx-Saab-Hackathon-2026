@@ -7,7 +7,7 @@ export function Panel({
   badge,
   actions,
 }: {
-  title?: string;
+  title?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
   badge?: string;

@@ -8,9 +8,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from src.infrastructure.api.dependencies import get_active_settings_or_bootstrap
 from src.infrastructure.api.routes import (
     attack_plans,
+    attack_sets,
+    brains,
     defense_playbooks,
     evaluation,
     knowledge,
+    progression,
     settings as settings_routes,
     training,
 )
@@ -39,9 +42,12 @@ def create_app() -> FastAPI:
 
     app.include_router(settings_routes.router, prefix="/api/v1")
     app.include_router(attack_plans.router, prefix="/api/v1")
+    app.include_router(attack_sets.router, prefix="/api/v1")
+    app.include_router(brains.router, prefix="/api/v1")
     app.include_router(defense_playbooks.router, prefix="/api/v1")
     app.include_router(evaluation.router, prefix="/api/v1")
     app.include_router(training.router, prefix="/api/v1")
+    app.include_router(progression.router, prefix="/api/v1")
     app.include_router(knowledge.router, prefix="/api/v1")
 
     @app.on_event("startup")

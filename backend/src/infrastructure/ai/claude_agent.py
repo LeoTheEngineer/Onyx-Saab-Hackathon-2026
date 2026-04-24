@@ -2,13 +2,16 @@
 Claude agent implementing LLMAgentPort. Handles:
 - Prompt caching via anthropic-beta header
 - JSON parse + repair retry
-- Cost tracking
+- Global concurrency limit (bounds in-flight requests across the whole app)
+- Retry with exponential backoff on 429/5xx
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import random
 import re
 
 import httpx
@@ -17,7 +20,26 @@ from src.domain.ports.llm_agent import LLMAgentPort, LLMMessage, LLMResponse
 
 
 ANTHROPIC_API_URL = "https://api.anthropic.com/v1/messages"
-DEFAULT_MODEL = "claude-sonnet-4-6"
+DEFAULT_MODEL = "claude-haiku-4-5-20251001"
+
+# Bound concurrent requests so parallel generators + parallel match analyzers
+# don't saturate the rate limit. Tune via ANTHROPIC_MAX_CONCURRENCY.
+# 16 lets a 24-plan AI batch finish in 2 waves instead of 3 with the prior cap
+# of 8; combined with shorter retries below this halves wall-clock on big jobs.
+_MAX_CONCURRENCY = int(os.environ.get("ANTHROPIC_MAX_CONCURRENCY", "16"))
+# Fewer retries with tighter backoff: a single transient 429 only costs ~3s
+# instead of ~15s. Big batches drop a few plans rather than block on retries.
+_DEFAULT_RETRIES = int(os.environ.get("ANTHROPIC_MAX_RETRIES", "2"))
+
+# Created lazily so we bind to the active event loop at first use.
+_semaphore: asyncio.Semaphore | None = None
+
+
+def _get_semaphore() -> asyncio.Semaphore:
+    global _semaphore
+    if _semaphore is None:
+        _semaphore = asyncio.Semaphore(_MAX_CONCURRENCY)
+    return _semaphore
 
 
 class ClaudeAgent(LLMAgentPort):
@@ -47,17 +69,51 @@ class ClaudeAgent(LLMAgentPort):
             system_prompt, messages, max_tokens, temperature, use_cache,
         )
 
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
-            response = await client.post(
-                ANTHROPIC_API_URL,
-                headers=self._headers(use_cache),
-                json=payload,
+        # Global concurrency cap so N parallel callers don't exceed rate limits.
+        async with _get_semaphore():
+            data = await self._post_with_retries(
+                payload, headers=self._headers(use_cache),
             )
-            if response.status_code >= 400:
-                raise ValueError(f"Anthropic API {response.status_code}: {response.text}")
-            data = response.json()
-
         return self._parse_response(data)
+
+    async def _post_with_retries(self, payload: dict, headers: dict) -> dict:
+        """POST to Anthropic with exponential backoff on 429 / 5xx."""
+        last_err: str = ""
+        async with httpx.AsyncClient(timeout=self._timeout) as client:
+            for attempt in range(_DEFAULT_RETRIES + 1):
+                try:
+                    response = await client.post(
+                        ANTHROPIC_API_URL, headers=headers, json=payload,
+                    )
+                except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError) as e:
+                    last_err = f"network error: {e}"
+                    if attempt >= _DEFAULT_RETRIES:
+                        break
+                    await asyncio.sleep(_backoff_seconds(attempt))
+                    continue
+
+                if response.status_code == 429 or response.status_code >= 500:
+                    last_err = f"Anthropic API {response.status_code}: {response.text[:300]}"
+                    if attempt >= _DEFAULT_RETRIES:
+                        break
+                    # Respect Retry-After when provided
+                    ra = response.headers.get("retry-after")
+                    try:
+                        wait = float(ra) if ra is not None else _backoff_seconds(attempt)
+                    except ValueError:
+                        wait = _backoff_seconds(attempt)
+                    await asyncio.sleep(wait)
+                    continue
+
+                if response.status_code >= 400:
+                    # 4xx other than 429 — don't retry, surface the error
+                    raise ValueError(
+                        f"Anthropic API {response.status_code}: {response.text}"
+                    )
+
+                return response.json()
+
+        raise ValueError(f"Anthropic API failed after retries: {last_err}")
 
     async def call_json(
         self,
@@ -155,6 +211,12 @@ class ClaudeAgent(LLMAgentPort):
             stop_reason=data.get("stop_reason", ""),
             raw=data,
         )
+
+
+def _backoff_seconds(attempt: int) -> float:
+    """Exponential backoff with jitter: 1s, 2s (+/-20%) — capped at 4s."""
+    base = min(2 ** attempt, 4)
+    return base * (0.8 + 0.4 * random.random())
 
 
 def _try_extract_json(text: str) -> dict | None:
