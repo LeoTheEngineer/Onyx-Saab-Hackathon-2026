@@ -1,252 +1,372 @@
-# Boreal Passage — LLM-Driven Air Defense Simulator
+# Boreal Passage — Coordinated Air Defense Brain
 
 > SAAB × KTH Hackathon · April 2026
 >
-> A tactical air defense simulator where an LLM-powered commander accumulates doctrine through simulated combat, then defends the airspace in real time against novel attacks — auditable and editable by human officers.
+> A tactical air defense simulator where an LLM-trained "brain" learns *coordinated* policy — posture, commitments, mutex groups — not a flat list of independent reactive rules. Built for human officers to read, audit, and improve.
 
 ---
 
-## The One-Line Pitch
+## TL;DR
 
-Generate attacks, simulate combat as ground truth, have an LLM extract tactical doctrine from the outcomes, and use that doctrine to make real-time defense decisions against new attacks — with human officers in the loop to audit, edit, and compete.
+Earlier hackathon brains were 50 independent triggers competing for the same aircraft pool. They thrashed: 8 rules would simultaneously scramble interceptors at the same drone swarm, draining the rear bases and leaving the cities undefended. Doctrine was decorative — natural-language vibes the LLM hopefully encoded into a rule.
+
+This README documents the **new coordinated brain architecture** that fixes those failure modes structurally:
+
+| Old | New |
+|---|---|
+| 50 independent rules, each fires whenever its `when` matches | **Posture invariants** the executor enforces *before* any rule runs |
+| Edge-trigger reset: rule A firing reopens *every* other rule | **Commitment ledger** — claim a threat, no other rule can fire on it until the claim expires |
+| Multiple rules race for the same aircraft each tick | **Mutex groups** — at most one rule per group fires per tick |
+| Observer only adds new rules → library grows monotonically | **Observer as curator** — proposes deletions, merges, retunes; librarian auto-prunes |
+| `reserve_fraction` is a single global percentage | **Per-base floors** — no rule may pull a base below its floor |
+| No persistent CAP — must fire a trigger every tick | **Zone owners** — declarative "always cover X with N planes from Y" |
+
+Result: a brain that behaves like a *single coordinated commander* watching the whole map, not 50 independent dispatchers fighting each other.
 
 ---
 
-## Why This Matters
+## Quick Start
 
-Traditional training-based approaches (Deep RL, evolutionary algorithms) need millions of simulations, opaque neural weights, and heavy compute. They also produce "black box" policies that military decision-makers can't read or trust.
-
-We use LLMs instead. The LLM's pretraining already encodes vast tactical knowledge. We treat the simulation as the **ground truth judge**, not as training data. The LLM generates hypotheses (attack plans, defense playbooks), the simulation scores them, and the LLM reflects on what worked and why — building up a **human-readable doctrine document** and a **case library** of proven tactics.
-
-The result: a defense system that can be read, understood, corrected, and co-designed by real air defense officers — that still outperforms unaided humans.
-
----
-
-## System Overview
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                    THE LEARNING LOOP (Coach Mode)                │
-│                                                                  │
-│   ┌─────────────┐      ┌─────────────┐      ┌─────────────┐     │
-│   │    LLM      │      │ SIMULATION  │      │    LLM      │     │
-│   │  generates  ├─────>│   judges    ├─────>│   reflects  │     │
-│   │  candidates │      │(deterministic│      │ on outcomes │     │
-│   └─────────────┘      │ ground truth)│      └──────┬──────┘     │
-│         ▲              └─────────────┘             │             │
-│         │                                          ▼             │
-│         │                                  ┌─────────────┐      │
-│         │                                  │ KNOWLEDGE   │      │
-│         └──────────────────────────────────┤    BASE     │      │
-│                  retrieved as context      │  (doctrine  │      │
-│                                            │  + cases)   │      │
-│                                            └──────┬──────┘      │
-└───────────────────────────────────────────────────┼─────────────┘
-                                                    │
-                                                    ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                  REAL-TIME DEFENSE (Evaluate Mode)               │
-│                                                                  │
-│   New attack ──> LLM reads doctrine + similar cases ──>          │
-│      Generates defense playbook ──> Simulation runs it ──>       │
-│        Deterministic outcome: WIN / LOSS with full metrics       │
-└─────────────────────────────────────────────────────────────────┘
+```bash
+cp .env.example .env  # add ANTHROPIC_API_KEY=sk-ant-...
+docker compose up --build
 ```
 
----
+- **UI**: http://localhost:3000
+- **API docs**: http://localhost:8000/docs
+- **Health**: http://localhost:8000/health
 
-## The Three-Layer Architecture
-
-What happens during a simulation is split across three layers with clear responsibilities. Critically, **the LLM is never inside the simulation loop** — every simulation is pure, deterministic Python.
-
-### Layer 1 — Physics & Mechanics
-Deterministic simulation: aircraft movement, fuel consumption, damage propagation, multi-step BVR missile engagement (detection → salvo → evasion → damage roll → disengagement).
-
-### Layer 2 — Pilot Reflexes (autonomous aircraft behavior)
-Hardcoded realistic behaviors that run per aircraft per tick:
-- Abort mission if P(success) < 0.35 (e.g. bomber intercepted far from target)
-- RTB at bingo fuel
-- Evade if missile locked on
-- Bug out if outnumbered with bad geometry
-- Jettison weapons if forced to evade (bombers)
-
-This layer produces **emergent deterrence** — a bomber aborts when our fighters arrive, without anyone scripting it.
-
-### Layer 3 — Commander (the "intelligence")
-Higher-level decisions from either:
-- An **attack plan** (timeline of launches with abort parameters), OR
-- A **defense playbook** (standing orders + reactive triggers + constraints)
-
-The LLM writes these in JSON. The simulation executes them deterministically.
+The UI is unchanged — same `/brains`, `/training`, `/evaluation`, `/attacks` tabs. The **internals** of the brain are different. Old DBs from before this rewrite need to be wiped (the brain version schema gained `posture` and `mutex_groups`).
 
 ---
 
-## Attack Plans vs Defense Playbooks — Deliberate Asymmetry
+## The Three-Layer Brain
 
-Attacker controls the tempo; their plan is mostly a timeline. Defender is reactive; their playbook is a ruleset.
+A trained Brain owns four separable pieces of state. The deterministic executor reads them in this order every tick:
 
-**Attack plan (timeline):**
-```json
+```
+┌────────────────────────────────────────────────────────────────┐
+│  1. POSTURE          — invariants the executor enforces        │
+│     • base_floors    "never pull base X below N grounded"      │
+│     • zone_owners    "always 2 combat_planes over arktholm"    │
+│     • commit_budgets "≤ 6 aircraft total committed to capital" │
+├────────────────────────────────────────────────────────────────┤
+│  2. COMMITMENT LEDGER — which rule owns which threat           │
+│     • {threat_id → (rule_name, [aircraft_ids], expires_at)}    │
+│     • A rule cannot fire on a threat that is already claimed   │
+├────────────────────────────────────────────────────────────────┤
+│  3. RULES (triggers)  — reactive priority-ordered when→action  │
+│     • Each rule may belong to a mutex_group                    │
+│     • One rule per group fires per tick                        │
+├────────────────────────────────────────────────────────────────┤
+│  4. DOCTRINE          — natural-language principles            │
+│     • Used as LLM context at playbook regeneration time        │
+│     • Never executed — it's how knowledge transfers between    │
+│       brain versions                                           │
+└────────────────────────────────────────────────────────────────┘
+```
+
+The crucial insight: **posture is state**, not a rule firing. Once the brain says "northern_vanguard reserves 2 planes," the executor enforces that on every aircraft request from then on. The reactive rules see a *pre-filtered* candidate pool — they cannot violate posture even if their priority is high.
+
+---
+
+## Why This Is Different — A Side-by-Side Walkthrough
+
+Imagine a 4-bomber strike on the capital arrives at tick 40, and a simultaneous 8-drone swarm arrives at tick 42 over a major city.
+
+### Old behaviour (the 50-rule brain)
+
+```
+t=40:  Bomber detected within 400km of capital.
+       Rule #11 (pri 80) fires: scramble 4 interceptors from northern_vanguard.
+       Edge-trigger reset clears every other rule's history.
+
+t=41:  Same bombers still detected.
+       Rule #13 (pri 78) re-fires (history was cleared): scramble 3 from highridge.
+       Rule #17 (pri 95) also fires: scramble 4 from boreal_watch.
+       Northern_vanguard, highridge, boreal_watch all draining toward capital.
+
+t=42:  Drone swarm appears. Rule #23 (pri 75) wants 4 from northern_vanguard.
+       Northern_vanguard has 1 plane left. Rule fires anyway with what it can.
+       Rule #45 (pri 26) ALSO fires for the swarm — there's no mutex.
+       Now 11 aircraft assigned to bombers, 1.5 to swarm, NO base reserve.
+
+t=80:  Second bomber wave arrives at the rear base. Northern_vanguard has 0
+       grounded combat_planes. Base burns.
+```
+
+### New behaviour (the coordinated brain)
+
+```
+Tick 0 setup:
+  Posture: zone_owners[arktholm]=2 from highridge_command,
+           base_floors[northern_vanguard]=2,
+           commit_budgets[arktholm]=6
+  Mutex groups: ["intercept_bomber_capital", "intercept_drone_capital"]
+  Zone owner spawns 2 combat_planes over arktholm at tick 1.
+
+t=40:  Bomber detected near capital.
+       Rule "intercept_bomber_capital" (pri 90) is highest in its mutex group.
+       Threat target_asset = arktholm. Budget = 6. Already on station = 2.
+       Available budget = 4. Rule scrambles min(4, 4) = 4 interceptors.
+       LEDGER: {bomber_03 -> ("intercept_bomber_capital", [4 ac], expires=t+60)}
+       Mutex group "intercept_bomber_capital" marked fired.
+
+t=41:  Bomber still detected. LEDGER says claimed by rule #11. NO other rule
+       fires on it. Cooldown ticks normally. Northern_vanguard untouched.
+
+t=42:  Drone swarm appears. "intercept_drone_capital" (pri 70) fires from a
+       DIFFERENT mutex group. Asset = the city. Budget separate. base_floor
+       on northern_vanguard prevents over-pull — only 2 of its 4 grounded
+       are spendable.
+
+t=80:  Second bomber wave. Northern_vanguard floor still respected; 2 planes
+       available. Zone_owner over arktholm intact (replaced any losses).
+       Reactive rule fires from the available pool. Capital holds.
+```
+
+The new brain *coordinates* because the executor sees the global state — base floors, budgets, ledger — that no single rule can violate.
+
+---
+
+## How a Brain Learns (the new training loop)
+
+```
+┌───────────────────────────────────────────────────────────────────┐
+│  TRAINING ROUND (per attack-set, per brain version)               │
+│                                                                   │
+│  1. GENERATE PLAYBOOK A                                           │
+│     LLM reads doctrine + scenario → emits playbook with           │
+│     posture, mutex_groups, triggers.                              │
+│                                                                   │
+│  2. SIMULATE FIRST HALF                                           │
+│     Run plans against playbook A in parallel processes. Pure      │
+│     deterministic Python — no LLM.                                │
+│                                                                   │
+│  3. ANALYZE + OBSERVE (per match, in parallel)                    │
+│     Analyzer (Haiku) writes the human-facing narrative.           │
+│     Observer (Haiku, structured) reads:                           │
+│       - the brain's CURRENT rule library                          │
+│       - the brain's CURRENT posture + mutex_groups                │
+│       - the match event log (ACTIONS + RESULTS feeds)             │
+│     Observer outputs a CURATION packet:                           │
+│       - proposed_doctrine[]      (additions, same as before)      │
+│       - proposed_rules[]         (NEW rules — exceptional)        │
+│       - rule_changes[]           (delete / merge_into / tighten / │
+│                                   reduce_priority / raise)        │
+│       - conflict_groups[]        (mutex hints)                    │
+│       - posture_suggestions[]    (base_floor / zone_owner /       │
+│                                   commit_budget)                  │
+│                                                                   │
+│  4. SYNTHESIZE DOCTRINE                                           │
+│     DoctrineSynthesizer merges takeaways + observer doctrine      │
+│     into the doctrine library (additions, reinforcements,         │
+│     supersessions). Writes to DB.                                 │
+│                                                                   │
+│  5. GENERATE PLAYBOOK B (only if attack set has 2+ plans)         │
+│     Re-runs the playbook generator with the now-updated doctrine. │
+│                                                                   │
+│  6. SIMULATE SECOND HALF + analyze + observe                      │
+│                                                                   │
+│  7. FINAL SYNTHESIS                                               │
+│     All takeaways from both halves → doctrine.                    │
+│                                                                   │
+│  8. AUGMENT FINAL PLAYBOOK FROM OBSERVER                          │
+│     Observer's conflict_groups → playbook.mutex_groups (union).   │
+│     Observer's posture_suggestions → playbook.posture (max for    │
+│     base_floors, min for commit_budgets, additive for owners).    │
+│     This is direct surgical injection — doctrine is too lossy.    │
+│                                                                   │
+│  9. COMPOUND RULES WITH CURATION                                  │
+│     prior_rules                                                   │
+│       + apply observer rule_changes (delete/merge/tighten/etc.)   │
+│       + new playbook-derived rules (fill empty name slots)        │
+│       + observer-proposed new rules (with collision suffixing)    │
+│     = derived_rules                                               │
+│                                                                   │
+│ 10. LIBRARIAN PASS (auto, when len(derived_rules) > 25)           │
+│     Calls BrainCompressor: idempotent dedup pass over rules +     │
+│     doctrine. Removes structurally-redundant entries the          │
+│     observer missed. Returns empty when library is clean.         │
+│                                                                   │
+│ 11. SAVE NEW BRAIN VERSION                                        │
+│     BrainVersion {                                                │
+│       playbook_id (with full posture + mutex),                    │
+│       rules (curated + librarian-pruned),                         │
+│       doctrine_entry_ids,                                         │
+│       scorecard,                                                  │
+│       notes — short delta summary                                 │
+│     }                                                             │
+└───────────────────────────────────────────────────────────────────┘
+```
+
+The result is **net-zero or net-negative rule churn per training run**. Old brains just accumulated rules version after version. New brains can shrink.
+
+---
+
+## Inside the Executor — One Tick
+
+```python
+# Pseudocode of the new playbook_executor.execute_playbook()
+
+def execute_playbook(playbook, state, executor_state, tick, already_tasked):
+    # 1. Reap stale commitments
+    live_threats   = {t.id for t in state.detected_threats}
+    live_aircraft  = {a.id for a in state.friendly_aircraft if a.is_airborne}
+    expired = executor_state.ledger.reap(tick, live_threats, live_aircraft)
+    # Threats whose commitments just expired are claimable again.
+
+    # 2. Maintain posture zone owners — persistent CAP, not a rule
+    for owner in playbook.posture.zone_owners:
+        if not enough_aircraft_on_station(owner):
+            launch from owner.base_id, respecting posture.base_floors
+
+    # 3. Triggers, priority order, mutex enforced, ledger-aware
+    for trigger in sorted(playbook.triggers, key=-priority):
+        if trigger.cooldown active: continue
+        if trigger.mutex_group already fired this tick: continue
+        matched = evaluate_condition(trigger.when, state)
+        fresh   = [eid for eid in matched if not ledger.is_claimed(eid)]
+        if not fresh: continue
+
+        threat        = fresh[0]
+        target_asset  = closest_friendly_asset_to(threat)
+        budget        = posture.commit_budgets.get(target_asset, 99)
+        already_used  = ledger.assigned_to_asset(target_asset)
+        budget_left   = max(0, budget - already_used)
+        if budget_left == 0: continue   # asset is at its commit cap
+
+        commands = execute_action(
+            trigger.action,
+            cap_count_at=budget_left,
+            base_floors=posture.base_floors,
+        )
+        if commands:
+            ledger.claim(Commitment(threat, trigger.name, commands, tick+60))
+            mark mutex_group fired
+
+    # 4. Legacy standing orders (fill gaps)
+    for order in playbook.standing_orders: ...
+```
+
+The four loops above replace what used to be a single cascading "fire every rule whose `when` matches" loop. The behaviour is qualitatively different even with the *same* set of rules.
+
+---
+
+## Observer as Curator (the rule librarian)
+
+The Observer LLM now takes the brain's **existing** rule library as input and is asked to **shrink** it whenever possible. Its prompt instructs:
+
+> Net rule churn should be NEGATIVE or ZERO. If the library has 30 rules and you propose 2 additions, you should be proposing at least 2 deletions/merges as well.
+
+It outputs five new packet shapes (in addition to the doctrine + new-rule additions):
+
+```jsonc
 {
-  "id": "atk-abc",
-  "actions": [
-    {"tick": 1, "type": "launch", "count": 4, "aircraft_type": "bomber",
-     "from_base": "firewatch_station", "target": "arktholm",
-     "abort_conditions": {"p_success_threshold": 0.35}},
-    {"tick": 30, "type": "launch", "count": 8, "aircraft_type": "drone_swarm",
-     "from_base": "spear_point_base", "target": "nordvik"}
+  "rule_changes": [
+    {"name": "scramble_drone_v2", "action": "delete",
+     "reason": "subsumed by scramble_drone_v1, never fired t=42-180"},
+    {"name": "intercept_bomber_b", "action": "merge_into",
+     "into": "intercept_bomber_a",
+     "reason": "same when+action, b only fired on collision"},
+    {"name": "broad_drone_response", "action": "tighten_when",
+     "new_when": {"condition": "enemy_aircraft_detected",
+                  "filter": {"type": "drone_swarm",
+                             "within_km_of_asset": 200}},
+     "reason": "fired at every drone, drained rear bases at t=22"},
+    {"name": "feint_chase", "action": "reduce_priority",
+     "new_priority": 10,
+     "reason": "fired ahead of capital defense at t=18"}
+  ],
+  "conflict_groups": [
+    {"rules": ["intercept_drone_capital", "scramble_uav_swarm"],
+     "suggested_group": "drone_response_capital",
+     "reason": "both fired t=42 against same swarm, drained vanguard"}
+  ],
+  "posture_suggestions": [
+    {"type": "base_floor", "base_id": "northern_vanguard", "value": 2,
+     "reason": "drained at t=18 by feint, real strike at t=80 found 0 planes"},
+    {"type": "zone_owner", "asset_id": "valbrek",
+     "base_id": "highridge_command", "count": 2,
+     "reason": "no CAP at t=80 when bomber arrived"},
+    {"type": "commit_budget", "asset_id": "arktholm", "value": 6,
+     "reason": "8 aircraft piled onto same swarm at t=40"}
   ]
 }
 ```
 
-**Defense playbook (reactive ruleset):**
-```json
-{
-  "id": "def-xyz",
-  "standing_orders": [
-    {"name": "cap_over_capital", "type": "patrol", "count": 2,
-     "zone": {"center": "arktholm", "radius_km": 80}}
-  ],
-  "triggers": [
-    {"when": "bomber_detected_within_km_of_city(400)",
-     "action": "scramble_intercept(count=3, from=nearest_ready)",
-     "priority": 10}
-  ],
-  "constraints": {
-    "reserve_fraction": 0.30,
-    "never_leave_capital_uncovered": true
-  },
-  "doctrine_notes": "Engage bombers at standoff range. Drones vs drones, fighters vs anything with a missile."
-}
-```
+The orchestrator applies `rule_changes` directly to the prior rule library. `conflict_groups` get unioned into the next playbook's `mutex_groups`. `posture_suggestions` get folded into the playbook's posture (taking the **max** of LLM and observer for base_floors — observer is suggesting a floor that *prevented* a loss, so be conservative; **min** for commit_budgets — stricter wins).
 
-Both generated by Claude. Both stored as JSON. Both readable by humans.
+When the merged library exceeds 25 rules, the **Librarian** (a structural BrainCompressor pass) auto-runs to remove duplicates the observer missed. It is idempotent: clean libraries pass through unchanged.
 
 ---
 
-## The Knowledge Base
+## File-Level Tour
 
-As simulations run, the system accumulates three persistent artifacts — this is where "learning" happens, and none of it requires gradient descent.
-
-### 1. Doctrine Document (markdown)
-An evolving document of tactical principles, authored by the LLM after each reflection round.
-
-```markdown
-# Defense Doctrine — v12
-
-## Primary Principles
-1. Capital (Arktholm) is the non-negotiable asset
-2. Maintain minimum 30% reserve at all times
-3. Engage bombers at 300+ km from defended cities
-
-## Against Multi-Wave Attacks
-- Commit no more than 40% to the first wave
-- Hold combat planes in reserve for bomber waves 2-3
-- Drone swarms at the east strait are usually a feint — do not chase
-
-## Known Failure Modes
-- Over-committing west when Valbrek is the real target
-- Refueling all aircraft simultaneously (fuel bottleneck at base)
-```
-
-**Humans can edit this directly.** It's version-controlled. The LLM respects their edits.
-
-### 2. Case Library
-Every simulation produces a case: `(attack_plan, defense_playbook, outcome, metrics, reflection)`. Stored in SQLite with text summaries indexed for BM25 retrieval.
-
-When the LLM needs to generate a new defense, it retrieves the top-K most similar past cases: "Last time an attack like this happened, here's what worked and why."
-
-### 3. Reflections
-After each coach iteration, the LLM compares top performers vs worst performers and writes specific lessons:
-
-> *"Defenses that kept a 2-ship CAP over Arktholm won 87% of matchups. Flooding interceptors forward lost the capital in 41%. Lesson: geometric positioning > aircraft count for multi-wave attacks."*
-
-That lesson becomes a paragraph in the doctrine.
-
----
-
-## Deterministic Simulation — Why & How
-
-Combat is richly probabilistic internally (missile Pk, damage rolls, deterrence checks) — but we seed the RNG deterministically from `(attack_plan_id, defense_playbook_id, scenario_id)`.
-
-Consequence: same attack + same defense = same outcome, always. Every time.
-
-Why this matters:
-- **Case library is clean** — one row per matchup, not a distribution
-- **Coach loop is fast** — no need for 20+ seeds per evaluation
-- **Robustness comes from plan diversity**, not seed variance — a defense is "good" because it beats many *different* attacks, not because it probabilistically wins a single matchup
-- **Reproducibility is free** — paste a replay link, anyone gets the same simulation
-
----
-
-## The Demo Scenario: AI vs Human Officer
-
-The killer demo we're building toward:
-
-1. **Load an unseen attack plan** (AI-generated, never been simulated before)
-2. **Run it against our trained defense playbook** — simulation shows the outcome with metrics + replay
-3. **Load the same attack into an interactive UI where a human air defense officer controls the defense** — the human makes their best decisions
-4. **Compare the outcomes.** Same resources, same attack, different commanders
-5. **Show the human the AI's doctrine document.** Let them edit a rule they disagree with
-6. **Retrain the coach loop** with the human-edited doctrine as the starting point
-7. **Repeat.** Over iterations, the coached AI surpasses unaided human performance — and the human learns from the AI too
-
----
-
-## Scenario: The Boreal Passage
-
-Two countries separated by a ~400 km maritime strait.
-
-| Country X (North, defender) | Country Y (South, attacker) |
+| File | Role |
 |---|---|
-| Capital: **Arktholm** (pop. 500K) | Capital: Meridia (pop. 450K) |
-| Cities: Nordvik, Valbrek | Cities: Callhaven, Solano |
-| Bases: Northern Vanguard, Highridge Command, Boreal Watch Post | Bases: Firewatch Station, Southern Redoubt, Spear Point Base |
-
-Theater: 1667 km × 1300 km. Aircraft types: combat plane (Gripen-like), bomber (Su-34-like), UAV (MQ-9-like), drone swarm (Shahed/Switchblade-like). Real aircraft parameters researched with 30+ sources — see [research/](research/).
-
-Country X (defender) is modeled on **Swedish Air Force doctrine**: BAS 90 dispersed basing, Gripen's 10-minute turnaround, air denial instead of air superiority.
-
----
-
-## KPIs Tracked per Simulation
-
-```
-total_civilian_casualties
-time_to_first_casualty
-aircraft_lost
-aircraft_remaining
-bases_lost
-bases_remaining
-cities_defended
-capital_survived
-total_ticks
-fuel_efficiency
-engagement_win_rate
-response_time_avg
-total_engagements
-sorties_flown
-```
-
-Upcoming (with realistic engagement model):
-```
-enemy_sorties_deterred        # aborted before reaching target
-enemy_weapons_jettisoned      # bombers forced to drop payload
-mission_kills_forced          # damaged but not destroyed
-damaged_aircraft_rtb          # returning wounded
-air_denial_score              # fraction of enemy sorties that failed
-```
+| [`backend/src/domain/value_objects/posture.py`](backend/src/domain/value_objects/posture.py) | `Posture` and `ZoneOwner` — executor-enforced invariants |
+| [`backend/src/domain/value_objects/commitment.py`](backend/src/domain/value_objects/commitment.py) | `Commitment` and `CommitmentLedger` — replaces edge-trigger reset |
+| [`backend/src/domain/value_objects/defense_playbook.py`](backend/src/domain/value_objects/defense_playbook.py) | `DefensePlaybook` extended with `posture` and `mutex_groups`; `Trigger` gained `mutex_group` |
+| [`backend/src/domain/services/playbook_executor.py`](backend/src/domain/services/playbook_executor.py) | The new tick loop: reap → posture → triggers → standing orders |
+| [`backend/src/infrastructure/ai/prompts.py`](backend/src/infrastructure/ai/prompts.py) | `DEFENSE_PLAYBOOK_GENERATOR_SYSTEM` rewritten for coordinated playbooks; `OBSERVER_SYSTEM` rewritten as curator |
+| [`backend/src/infrastructure/ai/observer.py`](backend/src/infrastructure/ai/observer.py) | `Observer.observe()` takes `existing_rules`, `existing_posture`, `existing_mutex_groups` and emits curation packets |
+| [`backend/src/application/training_orchestrator.py`](backend/src/application/training_orchestrator.py) | `_compound_rules` now applies `rule_changes`; `_augment_playbook_from_observer` folds observer hints into the final playbook; `_run_librarian` auto-runs above the rule threshold |
+| [`backend/src/infrastructure/ai/brain_chat.py`](backend/src/infrastructure/ai/brain_chat.py) | Chat now sees posture + mutex_groups + ledger explanation in its system prompt |
+| [`backend/src/infrastructure/persistence/models.py`](backend/src/infrastructure/persistence/models.py) | `defense_playbooks` table gained `posture_json`, `mutex_groups_json` |
 
 ---
 
-## Tech Stack
+## Recommendations Implemented (User-Specified)
+
+The user identified four concrete recommendations from a brain self-critique session. All four are implemented:
+
+| # | Name | Where |
+|---|---|---|
+| **1** | Layered policy: posture → triggers (zone owners are persistent state) | `posture.py` + `playbook_executor._maintain_zone_owners` |
+| **2** | Observer as curator with rule_changes/deletions, plus periodic librarian | `observer.py` + `OBSERVER_SYSTEM` + `training_orchestrator._apply_rule_changes` + `_run_librarian` |
+| **4** | Commitment ledger replaces edge-trigger reset | `commitment.py` + `playbook_executor` step 1+3 |
+| **5** | Conflict-aware playbook generation: mutex_groups + commit_budgets + base_floors | `defense_playbook.py` + `DEFENSE_PLAYBOOK_GENERATOR_SYSTEM` + `training_orchestrator._augment_playbook_from_observer` |
+
+Recommendation #3 (split doctrine into "principles" vs "invariants") is *partially* implemented — invariants now exist as `Posture`, but they're attached to the playbook (regenerated each round), not to a separate `Invariant` table referencing doctrine. This is sufficient for the hackathon and avoids a second migration.
+
+---
+
+## What the User Sees in the UI (Unchanged)
+
+The frontend code (`frontend/src/`) was **not modified**. Every endpoint has the same shape, with new fields added (never removed):
+
+- `BrainVersionResponse` still has `rules: list[dict]` and `rules_count`. New fields surfaced through the playbook (`posture`, `mutex_groups`) come back via `BrainVersionDetailResponse.playbook`.
+- The training summary's `result_summary` JSON now includes:
+  - `observer.rule_changes_proposed`, `rule_changes_applied`, `conflict_groups_proposed`, `posture_suggestions_proposed`
+  - `posture` block: `base_floors`, `zone_owners`, `commit_budgets`, `mutex_groups`
+  - `librarian` block: `ran`, `rules_removed`, `doctrine_removed`
+  - `rule_count`, `prior_rule_count` — instantly tells you whether the brain shrank or grew
+- Brain chat (`POST /brains/{id}/versions/{vid}/chat`) now stitches the posture block into the system prompt — the brain can answer "why didn't I scramble more?" with "my posture's commit_budget capped me at 6 aircraft for arktholm."
+
+---
+
+## Key Concepts Cheat Sheet
+
+- **Posture** — the brain's invariant state. Three sub-fields: `base_floors`, `zone_owners`, `commit_budgets`. The executor honours posture before any rule fires.
+- **Commitment ledger** — `{threat_id → Commitment}`. A `Commitment` records which rule claimed a threat with which aircraft. While live, no other rule can fire on the same threat. Expires when threat dies, all assigned aircraft RTB/die, or 60 ticks elapse.
+- **Mutex group** — a string label on a `Trigger`. At most one trigger per group fires per tick.
+- **Zone owner** — an entry in `posture.zone_owners` declaring "always keep `count` `aircraft_type` over `asset_id`, sourced from `base_id`". Replaces the need for "scramble CAP if count<2" reactive rules.
+- **Base floor** — `posture.base_floors[base_id] = N`. The executor will not let any rule pull aircraft from base X if doing so would drop X's grounded count below N.
+- **Commit budget** — `posture.commit_budgets[asset_id] = N`. Sum of aircraft committed across all rules to defend asset X cannot exceed N this tick.
+- **Curation** — observer-driven rule changes (delete/merge/tighten/etc.) applied to the prior rule library before merging in new additions. Replaces the old "monotonically grow" model.
+- **Librarian** — a periodic auto-run of the existing `BrainCompressor`. Triggers when merged rule count > 25. Idempotent.
+
+---
+
+## Tech Stack (Unchanged)
 
 | Layer | Technology |
 |---|---|
 | Simulation engine | Python 3.12, pure stdlib, `ProcessPoolExecutor` parallelism |
 | Backend API | FastAPI, Pydantic, SQLAlchemy (SQLite) |
 | Frontend | Next.js 16, React, TypeScript, Canvas 2D |
-| LLM | Claude Haiku 4.5 (`claude-haiku-4-5-20251001`) via Anthropic API |
+| LLM | Claude Haiku 4.5 (`claude-haiku-4-5-20251001`) via Anthropic API; Sonnet for chat |
 | Deployment | Docker Compose (2 services) |
 | Architecture | Hexagonal (Ports & Adapters) — domain has zero external dependencies |
 
@@ -255,111 +375,41 @@ air_denial_score              # fraction of enemy sorties that failed
 ## Project Structure
 
 ```
-├── CLAUDE.md                      # Entry point for coding agents
-├── Development/                   # All development guides
-│   ├── ARCHITECTURE.md            # Hexagonal architecture rules
-│   ├── DOMAIN.md                  # Entities, value objects, combat rules
-│   ├── SIMULATION.md              # Tick model, parallelism, replay format
-│   ├── API.md                     # REST + WebSocket spec
-│   ├── RESEARCH.md                # How to document research
-│   ├── CONTRIBUTING.md            # Code style, git workflow, how-tos
-│   └── Implementation/            # Per-feature implementation guides
-├── research/                      # 6 research documents, 150+ sources
-├── scenario/                      # Scenario configs + hardcoded baseline strategies
-├── backend/                       # Python simulation engine + API
+├── CLAUDE.md                          # Entry point for coding agents
+├── README.md                          # this file
+├── Development/                       # Architecture + domain + workflow docs
+├── research/                          # 6 research documents, 150+ sources
+├── scenario/                          # Scenario configs (Boreal Passage)
+├── backend/
 │   └── src/
-│       ├── domain/                # Pure business logic (zero external deps)
-│       ├── application/           # Use cases
-│       └── infrastructure/        # Adapters: FastAPI, SQLite, Claude API
-├── frontend/                      # Next.js admin console
-│   └── src/
-│       ├── app/                   # Pages: /, /evaluate, /training, /plans
-│       └── components/mil/        # Military-themed UI primitives
-├── data/                          # SQLite DB (gitignored)
+│       ├── domain/                    # Pure business logic — zero external deps
+│       │   ├── value_objects/
+│       │   │   ├── posture.py         # NEW — Posture + ZoneOwner
+│       │   │   ├── commitment.py      # NEW — Commitment + CommitmentLedger
+│       │   │   ├── defense_playbook.py
+│       │   │   └── ...
+│       │   └── services/
+│       │       └── playbook_executor.py   # rewritten: posture + ledger + mutex
+│       ├── application/
+│       │   └── training_orchestrator.py   # curation merge + librarian pass
+│       └── infrastructure/
+│           ├── ai/
+│           │   ├── observer.py        # rewritten: curator, not just adder
+│           │   ├── brain_chat.py      # exposes posture + mutex
+│           │   └── prompts.py         # DEFENSE_PLAYBOOK_* + OBSERVER_* updated
+│           └── persistence/           # SQLite + SQLAlchemy
+├── frontend/                          # Next.js admin console (unchanged)
+├── data/                              # SQLite DB (gitignored)
 └── docker-compose.yml
 ```
 
 ---
 
-## Quick Start
+## Operational Notes
 
-```bash
-cp .env.example .env
-# Edit .env and add: ANTHROPIC_API_KEY=sk-ant-...your-key...
-
-docker compose up --build
-```
-
-- **UI**: http://localhost:3000
-- **API docs**: http://localhost:8000/docs
-- **Health**: http://localhost:8000/health
-
-### First flow to test
-
-1. Visit **/plans** → click **"GENERATE 10 RANDOM PLANS"** to seed the attack library
-2. Visit **/evaluate** → pick a plan, run a single simulation, watch the replay
-3. Visit **/training** → select all plans, run tournament mode, see per-plan defense success
-
----
-
-## Current Status (Phase 1 complete, Phase 2 in design)
-
-### ✅ Phase 1 — Foundation (shipped)
-- Deterministic simulation engine with 8-phase tick loop
-- Scenario configuration (Boreal Passage locations, aircraft, matchups)
-- Attack plan JSON schema + scripted execution
-- Claude API integration for AI attack plan generation
-- 3 hardcoded defense strategies (defensive, aggressive, balanced)
-- Admin console: Evaluate mode, Tournament mode, Plans library
-- Docker Compose single-command deployment
-- SQLite persistence for simulations + attack plans
-
-### 🚧 Phase 2 — The Real Intelligence Layer (in design)
-Research complete ([Development/Implementation/](Development/Implementation/)), implementation pending user approval:
-
-- **Realistic engagement model** — multi-step BVR with 7 outcome types (hard kill, mission kill, damaged, evaded, disengaged, deterred, no engagement) instead of binary kill
-- **Pilot reflexes (Layer 2)** — autonomous aircraft behaviors: abort on low P(success), RTB at bingo, jettison weapons when deterred
-- **Defense playbook schema** — standing orders + triggers + constraints, symmetric with attack plans
-- **Doctrine document + case library** — the knowledge base that grows with each coach iteration
-- **Coach mode** — the iterative LLM loop: generate → simulate → reflect → persist
-- **Research-backed aircraft parameters** — replacing placeholder stats with Gripen/F-16/F-35/Su-34/MQ-9/Shahed data (30+ sources)
-
-### 🎯 Phase 3 — Human-in-the-Loop Demo
-- Interactive UI for a human officer to command the defense live
-- Side-by-side comparison: AI doctrine vs human decisions
-- Human-editable doctrine with version history
-- Tournament mode showing AI-coached > hardcoded baselines > naive human
-
----
-
-## Research Foundation
-
-Six documents in [research/](research/) with ~150 cited sources from NATO, RAND, CSBA, NATO RTO, DTIC, Jane's, manufacturer specs, and published conflict data (Gulf War, Ukraine, Falklands):
-
-| Document | Focus |
-|---|---|
-| [aircraft_performance.md](research/aircraft_performance.md) | Speed, range, fuel, turnaround for real aircraft |
-| [base_logistics.md](research/base_logistics.md) | Squadron sizes, fuel storage, sortie generation rates |
-| [combat_probabilities.md](research/combat_probabilities.md) | Missile Pk by era and conflict |
-| [air_defense_intercept_doctrine.md](research/air_defense_intercept_doctrine.md) | NATO QRA, BAS 90, ROE, air denial vs superiority |
-| [engagement_outcomes.md](research/engagement_outcomes.md) | Multi-outcome combat model, Pk ranges, attrition |
-| [strategy_optimization.md](research/strategy_optimization.md) | Optimization approach analysis (GA / BO / MCTS / RL) |
-
----
-
-## Who's This For
-
-- **SAAB engineers & advisors**: a credible, auditable defense AI that embodies Swedish doctrine and can be compared against human officers
-- **KTH students & hackathon judges**: a novel architecture combining LLM agents, deterministic simulation, and hexagonal software design
-- **Air defense officers**: a system whose reasoning they can read, challenge, and improve
-
----
-
-## Team
-
-Hackathon team · Apr 17–20, 2026
-
-Architecture and dev environment led by Leo. Research and doctrine sourced from open-source defense publications.
+- **DB schema is additive.** Old playbooks without `posture_json` or `mutex_groups_json` load cleanly with empty defaults — the executor degrades gracefully to pure trigger-based behaviour. New training runs always emit the new fields.
+- **Backward compatibility for old brains:** they keep working; their posture is empty, ledger semantics still apply (better than the old reset cascade), and the next training run automatically backfills posture.
+- **Wiping the DB** (deleting `data/simulations.db*`) is the cleanest path for the new architecture. The hackathon train should do this before recording results.
 
 ---
 

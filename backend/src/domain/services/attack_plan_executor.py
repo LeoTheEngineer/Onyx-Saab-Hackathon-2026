@@ -37,6 +37,14 @@ def execute_attack_plan(
         return commands, events
 
     for action in tick_actions:
+        # B4 — conditional gate. If a condition is set and currently fails,
+        # the action is skipped this tick (it doesn't get rescheduled —
+        # consistent with the rest of the timeline model).
+        if action.condition and not _evaluate_action_condition(
+            action.condition, state, tick,
+        ):
+            continue
+
         target_pos = _resolve_target_position(action.target, state)
         candidates = _select_candidates(action, state, already_tasked)
 
@@ -47,7 +55,19 @@ def execute_attack_plan(
             # Apply per-action abort threshold override to aircraft
             ac.abort_threshold_override = action.abort_conditions.p_success_threshold
 
-            if action.type == AttackActionType.LAUNCH:
+            # B3 — feint flag. Set the per-aircraft abort distance so the
+            # FEINT_ABORT pilot reflex picks up and self-RTBs near the
+            # target. We always launch (FEINT acts like LAUNCH at issue
+            # time); the reflex layer takes care of the abort.
+            if action.type == AttackActionType.FEINT:
+                ac.feint_abort_distance_km = (
+                    action.abort_distance_km if action.abort_distance_km is not None
+                    else 250.0   # sensible default — well outside engagement range
+                )
+            else:
+                ac.feint_abort_distance_km = None
+
+            if action.type in (AttackActionType.LAUNCH, AttackActionType.FEINT):
                 commands.append(Command(
                     type="launch",
                     aircraft_id=ac.id,
@@ -97,10 +117,73 @@ def execute_attack_plan(
                 "count": len(selected),
                 "from_base": action.from_base,
                 "target": action.target.id if action.target else None,
+                **({"formation_id": action.formation_id} if action.formation_id else {}),
+                **(
+                    {"abort_distance_km": action.abort_distance_km}
+                    if action.abort_distance_km is not None
+                    else {}
+                ),
             },
         ))
 
     return commands, events
+
+
+# =======================================================================
+# B4 — condition evaluation
+# =======================================================================
+
+def _evaluate_action_condition(
+    cond: dict, state: SimulationState, tick: int,
+) -> bool:
+    """
+    Evaluate a B4 conditional gate. Conditions are AND-joined: every key
+    must pass. Unknown keys are ignored (treated as no constraint), so
+    forward-compat extensions don't blow up old engines.
+
+    From the attacker's POV (this is run inside `execute_attack_plan` whose
+    `state` is already attacker-POV), `state.friendly_aircraft` are the
+    attacker's aircraft and `state.enemy_aircraft` are the defenders.
+    """
+    # Tick gate
+    after = cond.get("tick_after")
+    if isinstance(after, (int, float)) and tick < int(after):
+        return False
+
+    # Defender airborne count thresholds — `committed` ≈ airborne defenders.
+    enemy_airborne = sum(
+        1 for a in state.enemy_aircraft if a.is_alive and a.is_airborne
+    )
+    above = cond.get("defender_aircraft_committed_above")
+    if isinstance(above, (int, float)) and enemy_airborne <= int(above):
+        return False
+    below = cond.get("defender_aircraft_committed_below")
+    if isinstance(below, (int, float)) and enemy_airborne >= int(below):
+        return False
+
+    # Own (attacker) alive thresholds
+    own_alive = sum(1 for a in state.friendly_aircraft if a.is_alive)
+    own_above = cond.get("own_aircraft_alive_above")
+    if isinstance(own_above, (int, float)) and own_alive <= int(own_above):
+        return False
+    own_below = cond.get("own_aircraft_alive_below")
+    if isinstance(own_below, (int, float)) and own_alive >= int(own_below):
+        return False
+
+    # Target health gate (defender side asset). 1.0 = full health.
+    target_health_below = cond.get("target_health_below")
+    target_id = cond.get("target_id")
+    if isinstance(target_health_below, (int, float)) and target_id:
+        for loc in state.enemy_locations:
+            if loc.id == target_id:
+                health = 0.0 if loc.is_destroyed else (
+                    1.0 / max(1.0, loc.casualty_multiplier)
+                )
+                if health >= float(target_health_below):
+                    return False
+                break
+
+    return True
 
 
 def _select_candidates(
@@ -146,13 +229,23 @@ def _resolve_target_position(
 def _resolve_rtb_base(
     target: AttackTarget | None, aircraft: Aircraft, state: SimulationState,
 ) -> str | None:
+    # Pick the most preferred candidate, then let pick_rtb_base verify capacity
+    # and redirect to a nearby alternative if the preferred base is full or
+    # destroyed. This prevents commanding an RTB to a base that cannot land
+    # the aircraft.
+    from .movement import pick_rtb_base
+
+    preferred: str | None
     if target and target.type == "nearest_base":
-        own_bases = [b for b in state.friendly_bases if b.side == aircraft.side]
-        if own_bases:
-            nearest = min(
-                own_bases, key=lambda b: b.position.distance_to(aircraft.position),
-            )
-            return nearest.id
-    if target and target.id:
-        return target.id
-    return aircraft.assigned_base
+        preferred = None  # let the helper pick by distance
+    elif target and target.id:
+        preferred = target.id
+    else:
+        preferred = aircraft.assigned_base
+
+    chosen = pick_rtb_base(
+        aircraft,
+        state.friendly_bases,
+        preferred_base_id=preferred,
+    )
+    return chosen.id if chosen else (preferred or aircraft.assigned_base)

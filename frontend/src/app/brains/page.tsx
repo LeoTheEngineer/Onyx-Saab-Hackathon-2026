@@ -13,6 +13,7 @@ import { useToast } from "@/components/mil/Toast";
 import {
   activateBrainVersion,
   branchBrain,
+  compressBrainVersion,
   createBrain,
   deleteBrain,
   deleteBrainVersion,
@@ -22,6 +23,7 @@ import {
   updateBrain,
   type Brain,
   type BrainDetail,
+  type BrainRule,
   type BrainVersion,
   type BrainVersionDetail,
 } from "@/lib/api";
@@ -29,6 +31,84 @@ import {
 function fmtPct(v: number | null | undefined): string {
   if (v === null || v === undefined) return "—";
   return `${Math.round(v * 100)}%`;
+}
+
+function BrainRulesPanel({ rules }: { rules: BrainRule[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const playbookCount = rules.filter((r) => r.source === "playbook_derived").length;
+  const observerCount = rules.filter((r) => r.source === "observer_proposed").length;
+  const humanCount = rules.filter((r) => r.source === "human").length;
+
+  if (rules.length === 0) {
+    return (
+      <div>
+        <div className="mil-label mb-1">RULE LIBRARY</div>
+        <div className="text-[11px] text-dim">
+          No structured rules yet. Train this brain to derive rules from its
+          playbook; the Observer LLM also proposes rules during training.
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-2">
+        <div className="mil-label">
+          RULE LIBRARY · {rules.length} rule{rules.length === 1 ? "" : "s"}
+        </div>
+        <button
+          className="mil-btn mil-btn-sm"
+          onClick={() => setExpanded((e) => !e)}
+        >
+          {expanded ? "− COLLAPSE" : "+ EXPAND"}
+        </button>
+      </div>
+      <div className="text-[10px] text-dim mb-2 flex gap-3 flex-wrap">
+        <span>
+          <span className="text-cyan">{playbookCount}</span> playbook-derived
+        </span>
+        <span>
+          <span className="text-gold">{observerCount}</span> observer-proposed
+        </span>
+        {humanCount > 0 && (
+          <span>
+            <span className="text-foreground">{humanCount}</span> human-edited
+          </span>
+        )}
+      </div>
+      {expanded && (
+        <div className="space-y-2 max-h-80 overflow-y-auto">
+          {rules.map((r) => (
+            <div
+              key={r.name}
+              className="text-[11px] font-mono p-2"
+              style={{
+                background: "rgba(28,27,27,0.4)",
+                borderLeft: `2px solid ${r.source === "observer_proposed" ? "var(--gold)" : "var(--cyan)"}`,
+              }}
+            >
+              <div className="flex justify-between items-center mb-1">
+                <span className="text-foreground font-bold">{r.name}</span>
+                <span className="text-[10px] text-dim">
+                  pri {r.priority} · cd {r.cooldown_ticks}t · conf{" "}
+                  {(r.confidence ?? 0).toFixed(2)} · {r.source.replace("_", " ")}
+                </span>
+              </div>
+              <div className="text-dim">
+                <span className="text-cyan">when:</span>{" "}
+                {JSON.stringify(r.when)}
+              </div>
+              <div className="text-dim">
+                <span className="text-cyan">do:</span>{" "}
+                {JSON.stringify(r.action)}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function summarizeDelta(v: BrainVersion, prev: BrainVersion | undefined): string {
@@ -240,6 +320,34 @@ function BrainDetailView({
     } catch (e) {
       setError(String(e));
       toast.push({ kind: "error", message: String(e) });
+    }
+  };
+
+  const [compressing, setCompressing] = useState<string | null>(null);
+  const onCompress = async (vid: string) => {
+    const v = detail?.versions.find((x) => x.version_id === vid);
+    setError(null);
+    setCompressing(vid);
+    try {
+      const r = await compressBrainVersion(brainId, vid);
+      if (!r.ok) {
+        toast.push({ kind: "error", message: r.error ?? "compress failed" });
+      } else if (r.doctrine_removed === 0 && r.rules_removed === 0) {
+        toast.push({
+          message: `v${v?.version_number ?? "?"} library already clean`,
+        });
+      } else {
+        toast.push({
+          kind: "success",
+          message: `v${v?.version_number ?? "?"} compressed: −${r.doctrine_removed} doctrine, −${r.rules_removed} rules`,
+        });
+      }
+      await refresh();
+    } catch (e) {
+      setError(String(e));
+      toast.push({ kind: "error", message: String(e) });
+    } finally {
+      setCompressing(null);
     }
   };
 
@@ -671,7 +779,11 @@ function BrainDetailView({
 
               <hr className="mil-divider" />
 
-              <div className="flex gap-2 flex-wrap">
+              <BrainRulesPanel rules={selectedV.rules ?? []} />
+
+              <hr className="mil-divider" />
+
+              <div className="flex gap-2 flex-wrap items-center">
                 {selectedV.version_id !== detail.active_version_id && (
                   <button
                     className="mil-btn mil-btn-sm mil-btn-primary"
@@ -680,6 +792,16 @@ function BrainDetailView({
                     ACTIVATE v{selectedV.version_number}
                   </button>
                 )}
+                <button
+                  className="mil-btn mil-btn-sm"
+                  onClick={() => onCompress(selectedV.version_id)}
+                  disabled={compressing === selectedV.version_id}
+                  title="LLM-driven idempotent cleanup of this version's doctrine + rules. Safe to press repeatedly."
+                >
+                  {compressing === selectedV.version_id
+                    ? "◌ COMPRESSING…"
+                    : "✦ COMPRESS LIBRARY"}
+                </button>
                 {selectedV.version_id !== detail.active_version_id && (
                   <ConfirmButton
                     label={`DELETE v${selectedV.version_number}`}

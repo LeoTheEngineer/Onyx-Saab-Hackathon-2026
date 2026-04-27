@@ -417,7 +417,7 @@ export default function TrainingPage() {
                             type="checkbox"
                             checked={picked}
                             onChange={() => toggleSetId(s.set_id)}
-                            className="accent-green-400 mt-0.5"
+                            className="accent-cyan-400 mt-0.5"
                           />
                           <span className="flex-1">
                             <span className="mil-value">{s.name}</span>
@@ -478,7 +478,7 @@ export default function TrainingPage() {
               >
                 <input
                   type="radio"
-                  className="accent-green-400 mt-0.5"
+                  className="accent-cyan-400 mt-0.5"
                   checked={saveMode === "new_version"}
                   onChange={() => setSaveMode("new_version")}
                 />
@@ -501,7 +501,7 @@ export default function TrainingPage() {
               >
                 <input
                   type="radio"
-                  className="accent-green-400 mt-0.5"
+                  className="accent-cyan-400 mt-0.5"
                   checked={saveMode === "overwrite"}
                   onChange={() => setSaveMode("overwrite")}
                   disabled={!brainDetail || brainDetail.total_versions === 0}
@@ -521,7 +521,7 @@ export default function TrainingPage() {
               >
                 <input
                   type="radio"
-                  className="accent-green-400 mt-0.5"
+                  className="accent-cyan-400 mt-0.5"
                   checked={saveMode === "fork_brain"}
                   onChange={() => setSaveMode("fork_brain")}
                 />

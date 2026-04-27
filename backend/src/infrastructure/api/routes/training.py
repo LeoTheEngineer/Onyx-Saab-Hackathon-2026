@@ -71,6 +71,25 @@ def get_job(job_id: str):
     return status
 
 
+@router.post("/jobs/{job_id}/stop")
+def stop_job(job_id: str):
+    """
+    Cancel a running training job. Best-effort: cancels the asyncio task
+    if it's still reachable, then unconditionally marks the DB row as
+    `cancelled` so the UI updates immediately even for frozen tasks.
+    """
+    orch = get_training_orchestrator()
+    result = orch.stop_job(job_id)
+    if not result.get("ok"):
+        # 404 if the job didn't exist; 409 if it's already in a terminal
+        # state. Both surface a useful message to the UI.
+        err = result.get("error", "stop failed")
+        if err == "job not found":
+            raise HTTPException(404, err)
+        raise HTTPException(409, err)
+    return result
+
+
 @router.get("/jobs")
 def list_jobs():
     settings = get_active_settings_or_bootstrap()

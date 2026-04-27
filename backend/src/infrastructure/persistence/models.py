@@ -77,6 +77,12 @@ class DefensePlaybookModel(DBBase):
     doctrine_notes = Column(Text, nullable=True)
     parent_playbook_id = Column(String, nullable=True)
     created_at = Column(String, nullable=False)
+    # Coordinated-decision extensions: posture invariants (zone_owners,
+    # base_floors, commit_budgets) and mutex groups for trigger
+    # coordination. Default to "{}" / "[]" so loading an old playbook
+    # gracefully degrades to no posture / no mutex.
+    posture_json = Column(Text, nullable=True)
+    mutex_groups_json = Column(Text, nullable=True)
 
 
 class MatchResultModel(DBBase):
@@ -95,6 +101,7 @@ class MatchResultModel(DBBase):
     ai_takeaways_json = Column(Text, nullable=True)
     created_at = Column(String, nullable=False)
     analysis_completed_at = Column(String, nullable=True)
+    is_live_augmented = Column(Boolean, nullable=False, default=False)
 
 
 class BrainModel(DBBase):
@@ -123,6 +130,7 @@ class BrainVersionModel(DBBase):
     parent_version_id = Column(String, nullable=True)
     notes = Column(Text, nullable=True)
     scorecard_json = Column(Text, nullable=True)
+    rules_json = Column(Text, nullable=True)   # executable rule list (Phase 1)
     created_at = Column(String, nullable=False)
 
 

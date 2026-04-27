@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 from enum import Enum
 import uuid
 
+from .brain_rules import BrainRule
+
 
 class BrainStatus(str, Enum):
     ACTIVE = "active"
@@ -85,7 +87,8 @@ class Brain:
 class BrainVersion:
     """
     Immutable snapshot of a Brain at a moment in time.
-    Contains a playbook, a doctrine snapshot (by id), training context, and a scorecard.
+    Contains a playbook, a doctrine snapshot (by id), a set of executable
+    rules, training context, and a scorecard.
     """
     version_id: str
     brain_id: str
@@ -97,6 +100,7 @@ class BrainVersion:
     parent_version_id: str | None
     notes: str
     scorecard: dict
+    rules: list[BrainRule] = field(default_factory=list)
     created_at: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
@@ -112,6 +116,7 @@ class BrainVersion:
         parent_version_id: str | None = None,
         notes: str = "",
         scorecard: dict | None = None,
+        rules: list[BrainRule] | None = None,
     ) -> "BrainVersion":
         return BrainVersion(
             version_id=f"bvr-{uuid.uuid4().hex[:12]}",
@@ -124,6 +129,7 @@ class BrainVersion:
             parent_version_id=parent_version_id,
             notes=notes,
             scorecard=scorecard or {},
+            rules=list(rules or []),
         )
 
     def to_dict(self) -> dict:
@@ -138,6 +144,7 @@ class BrainVersion:
             "parent_version_id": self.parent_version_id,
             "notes": self.notes,
             "scorecard": dict(self.scorecard),
+            "rules": [r.to_dict() for r in self.rules],
             "created_at": self.created_at,
         }
 
@@ -154,5 +161,6 @@ class BrainVersion:
             parent_version_id=d.get("parent_version_id"),
             notes=d.get("notes", ""),
             scorecard=dict(d.get("scorecard", {})),
+            rules=[BrainRule.from_dict(r) for r in d.get("rules", [])],
             created_at=d["created_at"],
         )

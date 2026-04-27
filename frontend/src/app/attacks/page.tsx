@@ -381,7 +381,7 @@ export default function AttacksPage() {
                     type="checkbox"
                     checked={createAndGenerate}
                     onChange={(e) => setCreateAndGenerate(e.target.checked)}
-                    className="accent-green-400 mt-0.5"
+                    className="accent-cyan-400 mt-0.5"
                   />
                   <span>
                     <span className="mil-value">Also generate plans now</span>
@@ -439,10 +439,10 @@ export default function AttacksPage() {
                         />
                         <textarea
                           className="mil-textarea"
-                          rows={3}
+                          rows={10}
                           value={createGenPrompt}
                           onChange={(e) => setCreateGenPrompt(e.target.value)}
-                          placeholder="Tap a preset above or write your own prompt."
+                          placeholder="Tap a preset above or paste detailed research notes / a multi-phase attack description."
                         />
                         <p className="text-[10px] text-warn mt-1">
                           Requires ANTHROPIC_API_KEY. One LLM call per plan.
@@ -588,8 +588,25 @@ export default function AttacksPage() {
                                           ◌ AI generating plans ({st.mode})
                                         </span>
                                         <span className="text-dim font-mono">
-                                          {st.completed}/{st.requested}
-                                          {st.failed > 0 ? ` · ${st.failed} failed` : ""}
+                                          {/*
+                                            Numerator must match the bar
+                                            (completed + failed). Showing
+                                            only `completed` made the bar
+                                            look out of sync whenever a
+                                            generation failed — and the
+                                            operator on the demo saw the
+                                            bar move past "1/10" while the
+                                            text stuck. Show both totals.
+                                          */}
+                                          {st.completed + st.failed}/{st.requested}
+                                          {st.failed > 0 ? (
+                                            <>
+                                              {" "}
+                                              <span style={{ color: "#ffb4ab" }}>
+                                                ({st.completed} ok · {st.failed} failed)
+                                              </span>
+                                            </>
+                                          ) : null}
                                         </span>
                                       </div>
                                       <div className="h-1.5 bg-surface-1 overflow-hidden">
@@ -717,10 +734,10 @@ export default function AttacksPage() {
                                         />
                                         <textarea
                                           className="mil-textarea"
-                                          rows={3}
+                                          rows={10}
                                           value={genPrompt}
                                           onChange={(e) => setGenPrompt(e.target.value)}
-                                          placeholder="Tap a preset above or write your own prompt."
+                                          placeholder="Tap a preset above or paste detailed research notes / a multi-phase attack description."
                                         />
                                       </div>
                                       <p className="text-[10px] text-warn">

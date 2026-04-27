@@ -1,24 +1,31 @@
 import { cn } from "@/lib/utils";
 
+export type PanelVariant = "default" | "ai";
+
 export function Panel({
   title,
   children,
   className,
   badge,
   actions,
+  variant = "default",
 }: {
   title?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
   badge?: string;
   actions?: React.ReactNode;
+  variant?: PanelVariant;
 }) {
   return (
-    <div className={cn("mil-panel", className)}>
+    <div className={cn("mil-panel", variant === "ai" && "mil-panel-ai", className)}>
       {title && (
         <div className="mil-panel-header">
           <span className="flex items-center gap-2">
-            <span className="mil-dot mil-dot-active" />
+            <span
+              className="mil-dot mil-dot-active"
+              style={variant === "ai" ? { background: "var(--gold)" } : undefined}
+            />
             {title}
             {badge && <span className="mil-badge mil-badge-dim ml-2">{badge}</span>}
           </span>
@@ -34,7 +41,7 @@ export function MetricRow({ label, value, accent }: { label: string; value: Reac
   return (
     <div className="mil-metric">
       <span className="mil-metric-label">{label}</span>
-      <span className={cn("mil-metric-value", accent && "text-accent mil-glow")}>{value}</span>
+      <span className={cn("mil-metric-value", accent && "text-cyan")}>{value}</span>
     </div>
   );
 }

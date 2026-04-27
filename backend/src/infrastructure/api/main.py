@@ -9,10 +9,12 @@ from src.infrastructure.api.dependencies import get_active_settings_or_bootstrap
 from src.infrastructure.api.routes import (
     attack_plans,
     attack_sets,
+    battle,
     brains,
     defense_playbooks,
     evaluation,
     knowledge,
+    live_arena,
     progression,
     settings as settings_routes,
     training,
@@ -49,6 +51,8 @@ def create_app() -> FastAPI:
     app.include_router(training.router, prefix="/api/v1")
     app.include_router(progression.router, prefix="/api/v1")
     app.include_router(knowledge.router, prefix="/api/v1")
+    app.include_router(live_arena.router, prefix="/api/v1")
+    app.include_router(battle.router, prefix="/api/v1")
 
     @app.on_event("startup")
     def startup():

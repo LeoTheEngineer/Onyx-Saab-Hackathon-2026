@@ -1,71 +1,98 @@
 @import "tailwindcss";
 
 :root {
-  --background: #05100a;
-  --foreground: #b8e6c6;
-  --surface-0: #0a1a12;
-  --surface-1: #0f2419;
-  --surface-2: #152e20;
-  --border: #1a3a28;
-  --border-bright: #2d5a3f;
-  --accent: #4ade80;
-  --accent-dim: #22c55e;
-  --accent-dark: #15803d;
-  --warn: #fbbf24;
-  --danger: #ef4444;
-  --text-dim: #6b9180;
-  --text-muted: #4a6b5c;
-  --scanline: rgba(74, 222, 128, 0.03);
+  /* ===== Tonal layering (matte, non-reflective) ===== */
+  --bg:            #0f0f0f;
+  --bg-lowest:     #0a0a0a;
+  --surface-0:     #131313;
+  --surface-1:     #1c1b1b;
+  --surface-2:     #201f1f;
+  --surface-3:     #2a2a2a;
+  --surface-4:     #353534;
+
+  /* ===== Text ===== */
+  --foreground:    #e5e2e1;
+  --on-surface:    #e5e2e1;
+  --text-dim:      #8d909a;
+  --text-muted:    #6b6e76;
+
+  /* ===== Borders ===== */
+  --border:        #2a2a2a;
+  --border-bright: #43474f;
+
+  /* ===== Brand palette (design #1) ===== */
+  --nato-blue:        #1b3d6d;
+  --nato-blue-hi:     #264777;
+  --nato-blue-text:   #a9c7ff;
+  --nato-blue-soft:   #8aa9e0;
+
+  /* Tactical cyan — friendly assets, telemetry, primary interactive */
+  --cyan:             #9cf0ff;
+  --cyan-dim:         #00daf3;
+  --cyan-deep:        #004f58;
+
+  /* Strategic gold — AI recommendations only */
+  --gold:             #fabd00;
+  --gold-dim:         #d4a000;
+  --gold-deep:        #4f3a00;
+
+  /* Hostile / error */
+  --red:              #ffb4ab;
+  --red-deep:         #93000a;
+
+  --warn:             #fabd00;
+  --danger:           #ffb4ab;
+
+  /* ===== Legacy alias so any stragglers still resolve ===== */
+  --accent:           var(--cyan);
+  --accent-dim:       var(--cyan-dim);
+  --accent-dark:      var(--cyan-deep);
+  --background:       var(--bg);
 }
 
 @theme inline {
-  --color-background: var(--background);
+  --color-background: var(--bg);
   --color-foreground: var(--foreground);
-  --font-mono: var(--font-geist-mono);
+  --font-display: var(--font-space-grotesk);
+  --font-mono: var(--font-jetbrains-mono);
+  --font-sans: var(--font-inter);
 }
 
-* {
-  box-sizing: border-box;
-}
+* { box-sizing: border-box; }
 
 body {
-  background: var(--background);
+  background: var(--bg);
   color: var(--foreground);
-  font-family: "Geist Mono", "JetBrains Mono", "Courier New", monospace;
-  font-feature-settings: "ss01", "ss02";
+  font-family: var(--font-inter), "Inter", system-ui, sans-serif;
   min-height: 100vh;
-  background-image:
-    linear-gradient(rgba(0, 0, 0, 0) 50%, var(--scanline) 50%),
-    radial-gradient(ellipse at center, #0a1a12 0%, #05100a 100%);
-  background-size: 100% 3px, 100% 100%;
 }
 
 /* ===== Typography ===== */
 .mil-heading {
+  font-family: var(--font-space-grotesk), "Space Grotesk", sans-serif;
   font-weight: 700;
-  letter-spacing: 0.15em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: var(--accent);
-  text-shadow: 0 0 8px rgba(74, 222, 128, 0.4);
+  color: var(--on-surface);
 }
 
 .mil-label {
-  font-size: 0.65rem;
+  font-family: var(--font-inter), "Inter", system-ui, sans-serif;
+  font-size: 0.7rem;
   font-weight: 600;
-  letter-spacing: 0.2em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--text-dim);
 }
 
 .mil-value {
-  font-family: "Geist Mono", monospace;
-  color: var(--foreground);
+  font-family: var(--font-jetbrains-mono), "JetBrains Mono", monospace;
+  color: var(--on-surface);
 }
 
 .mil-value-accent {
-  font-family: "Geist Mono", monospace;
-  color: var(--accent);
-  text-shadow: 0 0 4px rgba(74, 222, 128, 0.3);
+  font-family: var(--font-jetbrains-mono), "JetBrains Mono", monospace;
+  color: var(--cyan);
 }
 
 /* ===== Surfaces ===== */
@@ -75,121 +102,114 @@ body {
   position: relative;
 }
 
-.mil-panel::before {
-  content: "";
-  position: absolute;
-  top: -1px;
-  left: -1px;
-  right: -1px;
-  bottom: -1px;
-  border: 1px solid transparent;
-  background: linear-gradient(135deg, var(--border-bright) 0%, transparent 20%, transparent 80%, var(--border-bright) 100%) border-box;
-  pointer-events: none;
-  -webkit-mask:
-    linear-gradient(#fff 0 0) padding-box,
-    linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-}
-
+/* No glowing inner bracket overlay — matte etched plates. */
 .mil-panel-header {
-  background: var(--surface-1);
+  background: var(--surface-2);
   border-bottom: 1px solid var(--border);
-  padding: 0.5rem 0.75rem;
+  padding: 0.6rem 0.75rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.7rem;
+  font-family: var(--font-space-grotesk), "Space Grotesk", sans-serif;
+  font-size: 0.72rem;
   font-weight: 700;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--on-surface);
 }
 
 .mil-panel-body {
   padding: 0.75rem;
+  font-family: var(--font-inter), "Inter", system-ui, sans-serif;
 }
 
-/* Corner brackets for tactical feel */
-.mil-brackets {
-  position: relative;
+/* AI-recommendation variant: gold 2px left border (design #1 spec) */
+.mil-panel-ai {
+  border-left: 2px solid var(--gold);
+}
+.mil-panel-ai .mil-panel-header {
+  color: var(--gold);
 }
 
+/* Corner brackets — thin cyan ticks for the tactical display. */
+.mil-brackets { position: relative; }
 .mil-brackets::before,
 .mil-brackets::after {
   content: "";
   position: absolute;
-  width: 8px;
-  height: 8px;
-  border: 1px solid var(--accent);
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--cyan-dim);
+  pointer-events: none;
 }
-
 .mil-brackets::before {
-  top: -2px;
-  left: -2px;
-  border-right: none;
-  border-bottom: none;
+  top: 0; left: 0;
+  border-right: none; border-bottom: none;
 }
-
 .mil-brackets::after {
-  bottom: -2px;
-  right: -2px;
-  border-left: none;
-  border-top: none;
+  bottom: 0; right: 0;
+  border-left: none; border-top: none;
 }
 
 /* ===== Buttons ===== */
 .mil-btn {
   background: var(--surface-1);
   border: 1px solid var(--border-bright);
-  color: var(--accent);
+  color: var(--on-surface);
   padding: 0.5rem 1rem;
-  font-family: inherit;
-  font-size: 0.75rem;
+  font-family: var(--font-inter), "Inter", system-ui, sans-serif;
+  font-size: 0.72rem;
   font-weight: 600;
-  letter-spacing: 0.15em;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
   cursor: pointer;
-  transition: all 0.15s;
-  text-shadow: 0 0 4px rgba(74, 222, 128, 0.3);
+  transition: background 0.1s linear, border-color 0.1s linear, color 0.1s linear;
+  border-radius: 0;
 }
 
 .mil-btn:hover:not(:disabled) {
-  background: var(--surface-2);
-  border-color: var(--accent);
-  box-shadow: 0 0 12px rgba(74, 222, 128, 0.25);
+  background: var(--surface-3);
+  border-color: var(--cyan);
+  color: var(--cyan);
 }
 
 .mil-btn:disabled {
-  opacity: 0.4;
+  opacity: 0.35;
   cursor: not-allowed;
 }
 
 .mil-btn-primary {
-  background: var(--accent-dark);
-  color: #05100a;
-  border-color: var(--accent);
-  text-shadow: none;
+  background: var(--nato-blue);
+  color: #ffffff;
+  border-color: var(--nato-blue-hi);
 }
 
 .mil-btn-primary:hover:not(:disabled) {
-  background: var(--accent-dim);
-  box-shadow: 0 0 20px rgba(74, 222, 128, 0.5);
+  background: var(--nato-blue-hi);
+  color: #ffffff;
+  border-color: var(--cyan);
+}
+
+.mil-btn-active,
+.mil-btn[aria-pressed="true"] {
+  background: var(--cyan);
+  color: #001f24;
+  border-color: var(--cyan);
 }
 
 .mil-btn-danger {
-  color: var(--danger);
+  color: var(--red);
   border-color: #5c1f1f;
 }
 
 .mil-btn-danger:hover:not(:disabled) {
   background: #1a0a0a;
-  border-color: var(--danger);
-  box-shadow: 0 0 12px rgba(239, 68, 68, 0.3);
+  border-color: var(--red);
+  color: var(--red);
 }
 
 .mil-btn-sm {
-  padding: 0.25rem 0.6rem;
+  padding: 0.3rem 0.6rem;
   font-size: 0.65rem;
 }
 
@@ -197,90 +217,96 @@ body {
 .mil-input,
 .mil-select,
 .mil-textarea {
-  background: var(--surface-0);
+  background: var(--surface-1);
   border: 1px solid var(--border);
-  color: var(--foreground);
+  color: var(--on-surface);
   padding: 0.4rem 0.6rem;
-  font-family: "Geist Mono", monospace;
+  font-family: var(--font-jetbrains-mono), "JetBrains Mono", monospace;
   font-size: 0.75rem;
   width: 100%;
-  transition: all 0.15s;
+  border-radius: 0;
+  transition: border-color 0.1s linear, background 0.1s linear;
 }
 
 .mil-input:focus,
 .mil-select:focus,
 .mil-textarea:focus {
   outline: none;
-  border-color: var(--accent);
-  box-shadow: inset 0 0 8px rgba(74, 222, 128, 0.1), 0 0 8px rgba(74, 222, 128, 0.2);
+  border-color: var(--cyan);
+  background: var(--surface-2);
 }
 
 /* ===== Badges ===== */
 .mil-badge {
   display: inline-block;
   padding: 0.15rem 0.5rem;
+  font-family: var(--font-inter), "Inter", system-ui, sans-serif;
   font-size: 0.6rem;
   font-weight: 700;
-  letter-spacing: 0.15em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   border: 1px solid;
+  border-radius: 0;
 }
 
-.mil-badge-win { color: var(--accent); border-color: var(--accent-dark); background: rgba(74, 222, 128, 0.1); }
-.mil-badge-loss { color: var(--danger); border-color: #5c1f1f; background: rgba(239, 68, 68, 0.1); }
-.mil-badge-timeout { color: var(--warn); border-color: #5c4a1f; background: rgba(251, 191, 36, 0.1); }
-.mil-badge-running { color: #60a5fa; border-color: #1e3a5f; background: rgba(96, 165, 250, 0.1); }
-.mil-badge-dim { color: var(--text-dim); border-color: var(--border); }
+.mil-badge-win    { color: var(--cyan);  border-color: var(--cyan-deep);   background: rgba(0, 218, 243, 0.08); }
+.mil-badge-loss   { color: var(--red);   border-color: #5c1f1f;            background: rgba(255, 180, 171, 0.08); }
+.mil-badge-timeout{ color: var(--gold);  border-color: var(--gold-deep);   background: rgba(250, 189, 0, 0.08); }
+.mil-badge-running{ color: var(--nato-blue-text); border-color: var(--nato-blue); background: rgba(27, 61, 109, 0.25); }
+.mil-badge-dim    { color: var(--text-dim); border-color: var(--border-bright); }
 
 /* ===== Status dots ===== */
 .mil-dot {
   display: inline-block;
   width: 6px;
   height: 6px;
-  border-radius: 50%;
   margin-right: 0.4rem;
   vertical-align: middle;
+  background: var(--text-dim);
+  /* diamond (rotated square) — sharp, MIL-coded indicator */
+  transform: rotate(45deg);
 }
 
 .mil-dot-active {
-  background: var(--accent);
-  box-shadow: 0 0 6px var(--accent);
+  background: var(--cyan);
   animation: pulse-dot 2s infinite;
 }
 
 @keyframes pulse-dot {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
+  50%      { opacity: 0.45; }
 }
 
 /* ===== Tables ===== */
 .mil-table {
   width: 100%;
   border-collapse: collapse;
+  font-family: var(--font-jetbrains-mono), "JetBrains Mono", monospace;
   font-size: 0.75rem;
 }
 
 .mil-table th {
   text-align: left;
-  padding: 0.4rem 0.6rem;
+  padding: 0.5rem 0.6rem;
   border-bottom: 1px solid var(--border-bright);
   color: var(--text-dim);
+  font-family: var(--font-inter), "Inter", system-ui, sans-serif;
   font-size: 0.65rem;
   font-weight: 700;
-  letter-spacing: 0.15em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  background: var(--surface-1);
+  background: var(--surface-2);
 }
 
 .mil-table td {
-  padding: 0.4rem 0.6rem;
+  padding: 0.45rem 0.6rem;
   border-bottom: 1px solid var(--border);
-  color: var(--foreground);
+  color: var(--on-surface);
 }
 
-.mil-table tr:hover td {
-  background: var(--surface-1);
-}
+/* Zebra stripe for telemetry density */
+.mil-table tbody tr:nth-child(odd) td { background: #151515; }
+.mil-table tr:hover td { background: var(--surface-3); }
 
 /* ===== Divider ===== */
 .mil-divider {
@@ -300,24 +326,23 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 0.3rem 0;
-  border-bottom: 1px dashed var(--border);
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--border);
   font-size: 0.75rem;
 }
 
-.mil-metric:last-child {
-  border-bottom: none;
-}
+.mil-metric:last-child { border-bottom: none; }
 
 .mil-metric-label {
+  font-family: var(--font-inter), "Inter", system-ui, sans-serif;
   color: var(--text-dim);
   font-size: 0.7rem;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
 }
 
 .mil-metric-value {
-  color: var(--foreground);
-  font-family: "Geist Mono", monospace;
+  font-family: var(--font-jetbrains-mono), "JetBrains Mono", monospace;
+  color: var(--on-surface);
   font-weight: 500;
 }
 
@@ -325,72 +350,64 @@ body {
 .mil-nav {
   display: flex;
   gap: 0;
-  border-bottom: 1px solid var(--border-bright);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
 }
 
 .mil-nav-item {
-  padding: 0.75rem 1.25rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.2em;
+  padding: 0.8rem 1.1rem;
+  font-family: var(--font-space-grotesk), "Space Grotesk", sans-serif;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--text-dim);
-  border: 1px solid transparent;
-  border-bottom: none;
+  border-bottom: 2px solid transparent;
   cursor: pointer;
-  transition: all 0.15s;
-  position: relative;
+  transition: color 0.1s linear, border-color 0.1s linear, background 0.1s linear;
 }
 
 .mil-nav-item:hover {
-  color: var(--foreground);
+  color: var(--on-surface);
   background: var(--surface-1);
 }
 
 .mil-nav-item[data-state="active"] {
-  color: var(--accent);
-  background: var(--surface-0);
-  border-color: var(--border-bright);
-  border-bottom: 1px solid var(--surface-0);
-  margin-bottom: -1px;
-  text-shadow: 0 0 6px rgba(74, 222, 128, 0.4);
+  color: #ffffff;
+  border-bottom-color: var(--nato-blue);
+  background: var(--surface-1);
 }
 
 /* ===== Custom scrollbar ===== */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-::-webkit-scrollbar-track {
-  background: var(--surface-0);
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--border-bright);
-  border-radius: 0;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--accent-dark);
-}
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--surface-3); }
+::-webkit-scrollbar-thumb:hover { background: var(--border-bright); }
 
 /* ===== Utility ===== */
-.mil-glow {
-  text-shadow: 0 0 8px rgba(74, 222, 128, 0.5);
-}
+.mil-glow { /* retained as no-op so old consumers keep compiling */ }
 
-.text-accent { color: var(--accent); }
-.text-warn { color: var(--warn); }
-.text-danger { color: var(--danger); }
-.text-dim { color: var(--text-dim); }
-.text-muted { color: var(--text-muted); }
+.text-accent { color: var(--cyan); }
+.text-cyan   { color: var(--cyan); }
+.text-nato   { color: var(--nato-blue-text); }
+.text-gold   { color: var(--gold); }
+.text-warn   { color: var(--gold); }
+.text-danger { color: var(--red); }
+.text-dim    { color: var(--text-dim); }
+.text-muted  { color: var(--text-muted); }
 
-.border-mil { border-color: var(--border); }
+.border-mil        { border-color: var(--border); }
 .border-mil-bright { border-color: var(--border-bright); }
+.border-cyan       { border-color: var(--cyan); }
+.border-gold       { border-color: var(--gold); }
+.border-nato       { border-color: var(--nato-blue); }
+
 .bg-surface-0 { background: var(--surface-0); }
 .bg-surface-1 { background: var(--surface-1); }
 .bg-surface-2 { background: var(--surface-2); }
+.bg-surface-3 { background: var(--surface-3); }
+.bg-bg        { background: var(--bg); }
+.bg-nato      { background: var(--nato-blue); }
 
 /* Indeterminate progress bar (synthesizing/finalizing phases) */
 @keyframes mil-indeterminate {

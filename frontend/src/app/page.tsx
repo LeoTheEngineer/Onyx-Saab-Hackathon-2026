@@ -91,7 +91,7 @@ export default function Home() {
             </Panel>
           </Link>
 
-          <Link href="/progression" className="no-underline">
+          <Link href="/compare" className="no-underline">
             <Panel title="BEST WIN RATE" className="hover:bg-surface-1 cursor-pointer transition-colors">
               <div className="text-3xl mil-value-accent font-bold">
                 {top ? `${Math.round(top.win_rate * 100)}%` : "—"}
@@ -230,9 +230,9 @@ export default function Home() {
                 </li>
                 <li>Train the same brain on each set (one job per set).</li>
                 <li>
-                  Open <Link href="/progression" className="text-accent">Progression</Link>.
-                  Pick the brain — chart shows one line per set; if learning is happening,
-                  lines trend up.
+                  Open <Link href="/compare" className="text-accent">Compare</Link>.
+                  Pick two versions of the brain (older + newer) against the same attack
+                  set; you'll see them play out side by side.
                 </li>
               </ol>
             </Panel>
@@ -248,8 +248,9 @@ export default function Home() {
                   with a different extra prompt ("prioritize standoff interception").
                 </li>
                 <li>
-                  In <Link href="/progression" className="text-accent">Progression → Compare</Link>,
-                  pick versions of each brain and one set. Bars show which one wins on which metric.
+                  In <Link href="/compare" className="text-accent">Compare</Link>, pick
+                  one version from each brain plus a shared attack plan. Both run in
+                  parallel and you watch their replays side by side.
                 </li>
               </ol>
             </Panel>
@@ -262,8 +263,9 @@ export default function Home() {
                 </li>
                 <li>Train the same brain on all of them (one run per set).</li>
                 <li>
-                  In <Link href="/progression" className="text-accent">Progression</Link>,
-                  a robust brain keeps every line high — not just one.
+                  In <Link href="/compare" className="text-accent">Compare</Link>, run
+                  the brain against the toughest plan from each set. A robust brain
+                  should win in every pairing, not just one.
                 </li>
               </ol>
             </Panel>

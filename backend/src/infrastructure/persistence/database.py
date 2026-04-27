@@ -26,12 +26,18 @@ def _ensure_columns(engine) -> None:
     additions: list[tuple[str, str, str]] = [
         # (table_name, column_name, sql_type)
         ("match_results", "brain_version_id", "VARCHAR"),
+        ("match_results", "is_live_augmented", "BOOLEAN"),
         ("training_jobs", "brain_id", "VARCHAR"),
         ("training_jobs", "source_version_id", "VARCHAR"),
         ("training_jobs", "attack_set_id", "VARCHAR"),
         ("training_jobs", "result_brain_version_id", "VARCHAR"),
         ("training_jobs", "save_mode", "VARCHAR"),
         ("training_jobs", "phase", "VARCHAR"),
+        ("brain_versions", "rules_json", "TEXT"),
+        # Coordinated-decision extensions on the playbook (recommendations
+        # #1, #4, #5). Both nullable so old rows are preserved unchanged.
+        ("defense_playbooks", "posture_json", "TEXT"),
+        ("defense_playbooks", "mutex_groups_json", "TEXT"),
     ]
     insp = inspect(engine)
     for table, column, sql_type in additions:

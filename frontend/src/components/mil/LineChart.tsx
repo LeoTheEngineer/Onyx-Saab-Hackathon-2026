@@ -104,7 +104,7 @@ export function LineChart({
                 y={y + 4}
                 fontSize={10}
                 textAnchor="end"
-                fill="var(--dim)"
+                fill="var(--text-dim)"
               >
                 {fmt(t)}
               </text>
@@ -120,7 +120,7 @@ export function LineChart({
             y={height - 8}
             fontSize={10}
             textAnchor="middle"
-            fill="var(--dim)"
+            fill="var(--text-dim)"
           >
             {lbl}
           </text>

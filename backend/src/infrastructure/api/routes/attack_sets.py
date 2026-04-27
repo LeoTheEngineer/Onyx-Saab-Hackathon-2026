@@ -190,18 +190,29 @@ def _attach_to_set(set_id: str, plan: AttackPlan) -> None:
     kb.attack_sets.add_plan(set_id, plan.plan_id)
 
 
+# Cap concurrent in-flight Anthropic calls per AI batch generation to stay
+# under the per-account "concurrent connections" rate limit. Anthropic's
+# tier-based limit is well below the global ANTHROPIC_MAX_CONCURRENCY=16,
+# so a 10-plan batch firing all 10 at once was triggering 429s. 4 in flight
+# at a time gives us plenty of throughput while leaving headroom for
+# everything else in the app (training, brain chat, advisor, etc.).
+_AI_BATCH_CONCURRENCY = 4
+
+
 async def _run_ai_generation(
     set_id: str, prompt: str, count: int,
 ) -> None:
     """
-    Background task: fans out N AI generations, persists each plan AS IT
-    LANDS so the frontend can render plans live. Updates _generation_state
-    after each result.
+    Background task: fans out N AI generations with bounded concurrency,
+    persists each plan AS IT LANDS so the frontend can render plans live.
+    Updates _generation_state after each result.
     """
     kb = get_kb()
     state = _generation_state[set_id]
     uc = get_attack_uc()
     settings = kb.settings.get(kb.attack_sets.get(set_id).settings_id)
+
+    sema = asyncio.Semaphore(_AI_BATCH_CONCURRENCY)
 
     async def gen_one(i: int) -> AttackPlan:
         variation_prompt = (
@@ -212,7 +223,8 @@ async def _run_ai_generation(
                 f"meaningfully different from other variations of the same prompt."
             )
         )
-        return await uc.generate_ai(settings, variation_prompt)
+        async with sema:
+            return await uc.generate_ai(settings, variation_prompt)
 
     coros = [gen_one(i) for i in range(count)]
     try:
@@ -223,7 +235,15 @@ async def _run_ai_generation(
                 state.completed += 1
             except Exception as e:
                 state.failed += 1
-                state.errors.append(str(e))
+                msg = str(e)
+                state.errors.append(msg)
+                # Stdout log for visibility during the demo / debugging.
+                # Truncate so noisy LLM responses don't blow up the journal.
+                print(
+                    f"[attack_sets] generation failure {state.failed}/{count} "
+                    f"for set {set_id}: {msg[:300]}",
+                    flush=True,
+                )
     finally:
         # Reload + finalize set source/prompt now that all are done (or failed)
         s = kb.attack_sets.get(set_id)
@@ -234,6 +254,11 @@ async def _run_ai_generation(
             kb.attack_sets.save(s)
         state.in_progress = False
         state.finished_at = _now_iso()
+        print(
+            f"[attack_sets] generation finished for {set_id}: "
+            f"{state.completed} ok, {state.failed} failed (of {state.requested})",
+            flush=True,
+        )
 
 
 @router.post("/{set_id}/generate")

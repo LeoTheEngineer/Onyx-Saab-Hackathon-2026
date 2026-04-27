@@ -1,12 +1,25 @@
 import type { Metadata } from "next";
-import { Geist_Mono } from "next/font/google";
+import { Space_Grotesk, JetBrains_Mono, Inter } from "next/font/google";
 import "./globals.css";
 import { KeyboardHelp } from "@/components/mil/KeyboardHelp";
 import { ToastProvider } from "@/components/mil/Toast";
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const spaceGrotesk = Space_Grotesk({
+  variable: "--font-space-grotesk",
   subsets: ["latin"],
+  weight: ["400", "500", "700"],
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  variable: "--font-jetbrains-mono",
+  subsets: ["latin"],
+  weight: ["400", "500", "700"],
+});
+
+const inter = Inter({
+  variable: "--font-inter",
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
 });
 
 export const metadata: Metadata = {
@@ -19,10 +32,6 @@ export const metadata: Metadata = {
 // suppressHydrationWarning below this is belt-and-suspenders — Next.js 16
 // dev overlay still surfaces "won't be patched up" warnings even with
 // suppressHydrationWarning, so we make the DOM literally match SSR.
-//
-// Why these specific attribute names: Grammarly, ColorZilla, LanguageTool,
-// and Dark Reader are the most common offenders; their attributes are
-// well-documented and stable. New offenders can be added to either list.
 const STRIP_EXTENSION_ATTRS = `
 (function () {
   var bodyAttrs = [
@@ -33,7 +42,6 @@ const STRIP_EXTENSION_ATTRS = `
     'data-lt-installed',
     'spellcheck'
   ];
-  var htmlAttrs = ['style'];
   function strip() {
     if (document.body) {
       for (var i = 0; i < bodyAttrs.length; i++) {
@@ -41,15 +49,12 @@ const STRIP_EXTENSION_ATTRS = `
       }
     }
     if (document.documentElement) {
-      // Only strip the inline style if it looks extension-injected.
       var s = document.documentElement.getAttribute('style') || '';
       if (s.indexOf('transition-property') !== -1 || s.indexOf('margin-right') !== -1) {
         document.documentElement.removeAttribute('style');
       }
     }
   }
-  // Run once now (in case body already exists), then on DOM ready, then via
-  // an observer for late-arriving extension mutations.
   strip();
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', strip);
@@ -58,7 +63,6 @@ const STRIP_EXTENSION_ATTRS = `
     var obs = new MutationObserver(strip);
     obs.observe(document.documentElement, { attributes: true });
     if (document.body) obs.observe(document.body, { attributes: true });
-    // Also rebind once body exists if it didn't yet
     document.addEventListener('DOMContentLoaded', function () {
       if (document.body) obs.observe(document.body, { attributes: true });
     });
@@ -70,7 +74,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html
       lang="en"
-      className={`${geistMono.variable} h-full antialiased`}
+      className={`${spaceGrotesk.variable} ${jetbrainsMono.variable} ${inter.variable} h-full antialiased`}
       suppressHydrationWarning
     >
       <head>

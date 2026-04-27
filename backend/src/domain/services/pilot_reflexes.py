@@ -27,6 +27,12 @@ from .geometry import (
     pairwise_distances,
     positions_array,
 )
+from .movement import pick_rtb_base
+
+# Fuel-distance safety margin: trigger bingo-fuel RTB when remaining range
+# drops below (distance to nearest reachable base) * this factor. 1.15 = 15%
+# reserve, which covers headwinds, pattern entry, and go-around fuel.
+FUEL_RETURN_MARGIN = 1.15
 
 if TYPE_CHECKING:
     from ..entities.location import Location
@@ -41,6 +47,11 @@ class ReflexKind(str, Enum):
     MISSION_VIABILITY_ABORT = "mission_viability_abort"
     DETERRENCE_BREAK_OFF = "deterrence_break_off"
     LANDING_BASE_REDIRECT = "landing_base_redirect"
+    # B3 — feint completion. Aircraft was scripted as a feint (attack plan
+    # action type=FEINT) and has now closed within `feint_abort_distance_km`
+    # of its target. Self-RTB so the defender wastes interceptors on a
+    # no-show. Higher priority than normal abort logic.
+    FEINT_COMPLETE = "feint_complete"
     NONE = "none"
 
 
@@ -81,17 +92,30 @@ def evaluate_reflexes_bulk(
     base_pos = location_positions_array(all_bases)
     base_sides = np.array([b.side.value for b in all_bases])
 
-    # Distance to each base (for nearest friendly-side base per aircraft)
+    # Distance to each base — two-stage selection so we prefer a same-side base
+    # that actually has capacity to receive the aircraft. If none exists on the
+    # aircraft's side, fall back to the nearest operational base (the aircraft
+    # still needs somewhere to head; landing will be retried on arrival and may
+    # redirect then). This prevents reflex RTBs from targeting full bases and
+    # leaving the aircraft stuck on approach.
     if len(all_bases) > 0:
         ac_to_base = pairwise_distances(ac_pos, base_pos)    # (N, B)
         sides = np.array([a.side.value for a in airborne])
-        # Build per-aircraft mask of same-side bases
-        same_side_mask = base_sides[None, :] == sides[:, None]  # (N, B)
-        masked_distances = np.where(same_side_mask, ac_to_base, np.inf)
-        nearest_base_idx = np.argmin(masked_distances, axis=1)
-        # If no same-side base exists, nearest_base_idx points to something but
-        # the value is inf; we'll check for that.
-        nearest_base_d = masked_distances[np.arange(len(airborne)), nearest_base_idx]
+        same_side_mask = base_sides[None, :] == sides[:, None]            # (N, B)
+        has_capacity = np.array([b.available_capacity > 0 for b in all_bases])
+        capacity_mask = same_side_mask & has_capacity[None, :]            # (N, B)
+
+        masked_capacity = np.where(capacity_mask, ac_to_base, np.inf)
+        capacity_idx = np.argmin(masked_capacity, axis=1)
+        capacity_d = masked_capacity[np.arange(len(airborne)), capacity_idx]
+
+        masked_operational = np.where(same_side_mask, ac_to_base, np.inf)
+        op_idx = np.argmin(masked_operational, axis=1)
+        op_d = masked_operational[np.arange(len(airborne)), op_idx]
+
+        has_capacity_option = capacity_d != np.inf
+        nearest_base_idx = np.where(has_capacity_option, capacity_idx, op_idx)
+        nearest_base_d = np.where(has_capacity_option, capacity_d, op_d)
     else:
         nearest_base_idx = np.full(len(airborne), -1, dtype=np.int64)
         nearest_base_d = np.full(len(airborne), np.inf)
@@ -129,6 +153,7 @@ def evaluate_reflexes_bulk(
             ac,
             state,
             base_id=base_id,
+            base_distance_km=float(nearest_base_d[i]),
             nearest_enemy=nearest_enemy,
             nearest_enemy_distance=float(nearest_enemy_d[i]),
         )
@@ -145,19 +170,31 @@ def evaluate_reflexes(
     if not aircraft.is_airborne:
         return None
 
-    base = _nearest_friendly_base(aircraft, state)
+    base = pick_rtb_base(
+        aircraft, state.friendly_bases + state.enemy_bases,
+    )
     base_id = base.id if base else None
+    base_d = (
+        base.position.distance_to(aircraft.position) if base else float("inf")
+    )
     nearest = _nearest_enemy(aircraft, state)
     nearest_d = (
         nearest.position.distance_to(aircraft.position) if nearest else float("inf")
     )
-    return _evaluate_one(aircraft, state, base_id=base_id, nearest_enemy=nearest, nearest_enemy_distance=nearest_d)
+    return _evaluate_one(
+        aircraft, state,
+        base_id=base_id,
+        base_distance_km=base_d,
+        nearest_enemy=nearest,
+        nearest_enemy_distance=nearest_d,
+    )
 
 
 def _evaluate_one(
     aircraft: Aircraft,
     state: "SimulationState",
     base_id: str | None,
+    base_distance_km: float,
     nearest_enemy: Aircraft | None,
     nearest_enemy_distance: float,
 ) -> ReflexAction | None:
@@ -178,20 +215,63 @@ def _evaluate_one(
                 overrides_commander=True,
             )
 
-    # 2. BINGO_FUEL_RTB
-    bingo = params["bingo_fuel_threshold"]
-    if aircraft.fuel_fraction < bingo:
-        if base_id:
+    # 1b. FEINT_COMPLETE — scripted feint has reached the abort distance.
+    # Self-RTB so the defender wastes interceptors that committed to a
+    # threat that never delivers weapons. Fires before bingo so a feint
+    # bomber doesn't accidentally press through on borrowed fuel.
+    if (
+        aircraft.feint_abort_distance_km is not None
+        and aircraft.target_position is not None
+        and base_id is not None
+    ):
+        target_d = aircraft.position.distance_to(aircraft.target_position)
+        if target_d <= aircraft.feint_abort_distance_km:
+            # Clear the flag so the reflex doesn't keep refiring after RTB.
+            aircraft.feint_abort_distance_km = None
             return ReflexAction(
                 aircraft_id=aircraft.id,
-                kind=ReflexKind.BINGO_FUEL_RTB,
+                kind=ReflexKind.FEINT_COMPLETE,
                 p_success=0.0,
-                threshold=bingo,
-                action="RTB",
+                threshold=0.0,
+                action="JETTISON_WEAPONS_RTB",
                 target_base_id=base_id,
-                rationale={"fuel_fraction": aircraft.fuel_fraction, "bingo": bingo},
+                rationale={
+                    "feint_distance_km": round(target_d, 1),
+                    "trigger": "scripted_feint_abort",
+                },
                 overrides_commander=True,
             )
+
+    # 2. BINGO_FUEL_RTB — fires on EITHER
+    #    (a) static fuel-fraction threshold (legacy bingo), OR
+    #    (b) remaining flight range no longer covers the nearest reachable
+    #        base with a safety reserve. (b) is the physical reality: an
+    #        aircraft with 40% fuel but 2000 km to the closest open base is
+    #        already committed to crashing.
+    bingo = params["bingo_fuel_threshold"]
+    remaining_range_km = aircraft.fuel_current / max(aircraft.fuel_burn_rate, 0.0001)
+    fuel_out_of_reach = (
+        base_id is not None
+        and base_distance_km < float("inf")
+        and remaining_range_km < base_distance_km * FUEL_RETURN_MARGIN
+    )
+    if (aircraft.fuel_fraction < bingo or fuel_out_of_reach) and base_id:
+        return ReflexAction(
+            aircraft_id=aircraft.id,
+            kind=ReflexKind.BINGO_FUEL_RTB,
+            p_success=0.0,
+            threshold=bingo,
+            action="RTB",
+            target_base_id=base_id,
+            rationale={
+                "fuel_fraction": round(aircraft.fuel_fraction, 3),
+                "bingo": bingo,
+                "remaining_range_km": round(remaining_range_km, 1),
+                "base_distance_km": round(base_distance_km, 1),
+                "trigger": "fuel_out_of_reach" if fuel_out_of_reach else "bingo",
+            },
+            overrides_commander=True,
+        )
 
     # 3. AMMO_DEPLETED_DISENGAGE
     if aircraft.ammo_current == 0 and nearest_enemy is not None and nearest_enemy_distance < 100.0:
@@ -332,14 +412,6 @@ def _p_success_from_inputs(
 
 
 # ---- legacy helpers (for single-aircraft API) ----
-
-def _nearest_friendly_base(aircraft, state):
-    all_bases = state.friendly_bases + state.enemy_bases
-    same_side = [b for b in all_bases if b.side == aircraft.side and b.is_operational]
-    if not same_side:
-        return None
-    return min(same_side, key=lambda b: b.position.distance_to(aircraft.position))
-
 
 def _nearest_enemy(aircraft, state):
     enemies = [

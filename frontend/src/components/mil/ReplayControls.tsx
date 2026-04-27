@@ -42,7 +42,7 @@ export function ReplayControls({
   };
 
   return (
-    <div className="mil-panel-body border-t border-mil space-y-2">
+    <div className="mil-panel mil-panel-body space-y-2">
       <div className="flex items-center gap-2">
         <button
           onClick={() => onTickChange(0)}
@@ -61,7 +61,7 @@ export function ReplayControls({
         >
           ◀◀
         </button>
-        <button onClick={onTogglePlay} className="mil-btn mil-btn-sm min-w-[70px]">
+        <button onClick={onTogglePlay} className="mil-btn mil-btn-primary mil-btn-sm min-w-[80px]">
           {atEnd ? "↻ REPLAY" : isPlaying ? "■ PAUSE" : "▶ PLAY"}
         </button>
         <button
@@ -79,9 +79,12 @@ export function ReplayControls({
           max={totalTicks}
           value={currentTick}
           onChange={(e) => onTickChange(Number(e.target.value))}
-          className="flex-1 accent-green-400"
+          className="flex-1 mil-range"
         />
-        <span className="mil-value-accent text-xs font-mono min-w-[90px] text-right">
+        <span
+          className="text-[11px] font-mono min-w-[110px] text-right tabular-nums"
+          style={{ color: "var(--cyan)" }}
+        >
           T+{String(currentTick).padStart(4, "0")} / {String(totalTicks).padStart(4, "0")}
         </span>
       </div>
@@ -92,9 +95,7 @@ export function ReplayControls({
             <button
               key={s}
               onClick={() => onSpeedChange(s)}
-              className={`mil-btn mil-btn-sm px-2 py-0.5 ${
-                speed === s ? "mil-btn-primary" : ""
-              }`}
+              className="mil-btn mil-btn-sm px-2 py-0.5"
               aria-pressed={speed === s}
             >
               {s}x
@@ -103,13 +104,41 @@ export function ReplayControls({
         </div>
         <div className="flex-1" />
         <span className="mil-label">SIM TIME</span>
-        <span className="mil-value-accent font-mono">
+        <span className="font-mono tabular-nums" style={{ color: "var(--cyan)" }}>
           {formatSimTime(currentTick, tickMinutes)}
         </span>
-        <span className="text-dim">
+        <span className="text-dim font-mono">
           ({tickMinutes}m/tick · {Math.round(msPerTickFor(speed))}ms/tick)
         </span>
       </div>
+
+      <style jsx>{`
+        .mil-range {
+          -webkit-appearance: none;
+          appearance: none;
+          height: 2px;
+          background: var(--surface-3);
+          border: none;
+          outline: none;
+        }
+        .mil-range::-webkit-slider-thumb {
+          -webkit-appearance: none;
+          appearance: none;
+          width: 12px;
+          height: 12px;
+          background: var(--cyan);
+          border: 1px solid var(--cyan-dim);
+          cursor: pointer;
+        }
+        .mil-range::-moz-range-thumb {
+          width: 12px;
+          height: 12px;
+          background: var(--cyan);
+          border: 1px solid var(--cyan-dim);
+          cursor: pointer;
+          border-radius: 0;
+        }
+      `}</style>
     </div>
   );
 }

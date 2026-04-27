@@ -63,6 +63,12 @@ class MatchResult:
     created_at: str = ""
     analysis_completed_at: str | None = None
     brain_version_id: str | None = None      # set by training orchestrator (Feature 3)
+    # True when a LiveCommander / Live Arena commander injected commands or
+    # temp-triggers during this match. Live matches are NOT deterministic
+    # under the usual (plan, playbook) triple — consumers must treat this
+    # flag as "stats from this match shouldn't be compared to deterministic
+    # baselines." (Phase 1, R7.)
+    is_live_augmented: bool = False
 
     @staticmethod
     def compute_id(attack_plan_id: str, defense_playbook_id: str, settings_id: str) -> str:
@@ -85,4 +91,5 @@ class MatchResult:
             "ai_takeaways": [t.to_dict() for t in self.ai_takeaways],
             "created_at": self.created_at,
             "analysis_completed_at": self.analysis_completed_at,
+            "is_live_augmented": self.is_live_augmented,
         }

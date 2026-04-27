@@ -39,6 +39,12 @@ class EventType(str, Enum):
     STANDING_ORDER_MAINTAINED = "standing_order_maintained"
     LLM_COMMAND = "llm_command"
     LLM_PLAYBOOK_PATCH = "llm_playbook_patch"
+    # Pre-flight safety: command was rejected before application because
+    # it would trivially fail (insufficient fuel, no viable destination,
+    # base destroyed/full). Frees the LLM strategy layer from worrying
+    # about basic feasibility — the engine just refuses self-defeating
+    # orders. Payload includes `reason` and the original command shape.
+    COMMAND_REFUSED = "command_refused"
 
     # Detection
     THREAT_DETECTED = "threat_detected"

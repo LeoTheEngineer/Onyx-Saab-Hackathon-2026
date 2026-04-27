@@ -9,7 +9,25 @@
       "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\('brain:', d['brain_name']\\); print\\('versions:', len\\(d['versions']\\)\\); print\\('sets:', len\\(d['attack_sets']\\)\\); print\\('matrix keys:', len\\(d['matrix']\\)\\)\")",
       "PowerShell(docker compose exec -T backend ls -lh /app/data/)",
       "PowerShell(docker compose exec -T backend curl -s \"http://localhost:8000/api/v1/progression/brains/brn-bf-0f0012e396e4\" -o /tmp/p.json)",
-      "PowerShell(\\(Invoke-RestMethod -Uri \"http://localhost:8000/api/v1/attack-sets\"\\).sets | Select-Object set_id, name, plan_count | Format-Table -AutoSize)"
+      "PowerShell(\\(Invoke-RestMethod -Uri \"http://localhost:8000/api/v1/attack-sets\"\\).sets | Select-Object set_id, name, plan_count | Format-Table -AutoSize)",
+      "Bash(node -e \"const i=require\\('@fortawesome/free-solid-svg-icons'\\); const keep=['faJetFighterUp','faJetFighter','faPlane','faPlaneUp','faHelicopter','faPaperPlane','faLocationCrosshairs','faCity','faBullseye','faRocket','faTowerObservation','faSquare','faTriangleExclamation','faCrosshairs','faRadar']; for\\(const k of keep\\){const v=i[k]; if\\(v\\)console.log\\(k, v.icon[0], v.icon[1]\\);}\")",
+      "Bash(node -e \"const i=require\\('@fortawesome/free-solid-svg-icons'\\); for\\(const k of ['faJetFighterUp','faPlane','faPaperPlane','faHelicopter','faLocationDot']\\){const v=i[k]; if\\(v\\){const p=v.icon[4]; console.log\\(k, v.icon[0], v.icon[1], 'pathLen:', Array.isArray\\(p\\)?p[0].length:p.length\\);}}\")",
+      "Bash(npx tsc *)",
+      "Bash(echo \"EXIT=$?\")",
+      "Bash(python -c \"import py_compile, sys; files=['src/domain/services/movement.py','src/domain/services/pilot_reflexes.py','src/domain/services/simulation_engine.py','src/domain/services/attack_plan_executor.py']; [py_compile.compile\\(f, doraise=True\\) for f in files]; print\\('OK'\\)\")",
+      "Bash(docker cp *)",
+      "Bash(curl -s http://127.0.0.1:8000/api/v1/live-arena)",
+      "Bash(curl -s -X POST http://127.0.0.1:8000/api/v1/brains/nope/versions/nope/compress)",
+      "Bash(curl -s http://127.0.0.1:8000/api/v1/brains)",
+      "Bash(curl -s -m 10 http://127.0.0.1:8000/api/v1/brains)",
+      "Bash(curl -s -m 10 http://127.0.0.1:8000/api/v1/settings)",
+      "Bash(git -C \"c:/Users/leomc/Desktop/Hackathons/SAAB-KTH-2026-April\" log --oneline -- frontend/src/components/mil/TacticalMap.tsx)",
+      "Bash(curl -s -o /dev/null -w \"HTTP %{http_code}\\\\n\" \"http://localhost:3000/simulation?mode=replay&match=mtc-42fcc34564cb89fb\")",
+      "Bash(curl -s \"http://localhost:3000/simulation?mode=replay&match=mtc-42fcc34564cb89fb\")",
+      "Bash(curl -s -X POST http://127.0.0.1:8000/api/v1/training/jobs/nonexistent/stop)",
+      "Bash(python -c \"from src.application.battle_session_service import BattleSessionService; from src.infrastructure.ai.live_advisor import LiveAdvisor; from src.infrastructure.api.routes import battle; from src.infrastructure.api.dependencies import get_battle_service; print\\('OK'\\)\")",
+      "Bash(python -c \"from src.infrastructure.api.main import create_app; app = create_app\\(\\); print\\('routes:', sorted\\(set\\(r.path for r in app.routes if hasattr\\(r, 'path'\\) and '/battle' in r.path\\)\\)\\)\")",
+      "Bash(python -c \"from src.infrastructure.api.main import create_app; app = create_app\\(\\); print\\('battle routes:', sorted\\(set\\(r.path for r in app.routes if hasattr\\(r, 'path'\\) and '/battle' in r.path\\)\\)\\)\")"
     ]
   }
 }

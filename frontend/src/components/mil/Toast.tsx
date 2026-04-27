@@ -88,9 +88,9 @@ function ToastCard({
 }) {
   const accent =
     toast.kind === "error"
-      ? "border-red-900/60 text-danger"
+      ? "text-danger"
       : toast.kind === "success"
-      ? "border-green-700/60"
+      ? "border-cyan"
       : "border-mil";
 
   return (

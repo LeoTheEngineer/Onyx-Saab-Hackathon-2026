@@ -86,6 +86,12 @@ class MatchResultRepositoryPort(ABC):
     @abstractmethod
     def list_by_playbook(self, playbook_id: str) -> list[MatchResult]: ...
     @abstractmethod
+    def list_ids_by_playbook(
+        self, playbook_id: str,
+    ) -> list[tuple[str, str | None]]:
+        """Lightweight (match_id, brain_version_id) — no event_log loaded."""
+        ...
+    @abstractmethod
     def list_by_settings(
         self, settings_id: str, limit: int = 100
     ) -> list[MatchResult]: ...

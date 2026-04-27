@@ -14,7 +14,29 @@
       "Bash(tasklist)",
       "Bash(wsl --list --verbose)",
       "Bash(taskkill //F //IM \"Docker Desktop.exe\" //IM \"com.docker.backend.exe\" //IM \"com.docker.build.exe\" //IM \"docker-agent.exe\" //IM \"docker-sandbox.exe\")",
-      "Bash(wsl --shutdown)"
+      "Bash(wsl --shutdown)",
+      "Bash(./node_modules/.bin/tsc --noEmit)",
+      "Bash(echo \"exit=$?\")",
+      "Bash(python -c ' *)",
+      "Bash(grep -rn \"% wins\\\\|wins\\\\`\\\\|wrStr\\\\|win_rate \\\\* 100\" /c/Users/leomc/Desktop/Hackathons/SAAB-KTH-2026-April/frontend/src/)",
+      "Bash(curl -s http://localhost:8000/api/v1/attack-sets/set-5995bca505ef/generate-status)",
+      "Bash(xargs grep *)",
+      "Bash(python -c \"import py_compile, sys; files=['src/domain/value_objects/posture.py','src/domain/value_objects/commitment.py','src/domain/value_objects/defense_playbook.py','src/domain/services/playbook_executor.py','src/application/training_orchestrator.py','src/infrastructure/ai/observer.py','src/infrastructure/ai/brain_chat.py','src/infrastructure/ai/prompts.py','src/infrastructure/persistence/models.py','src/infrastructure/persistence/repos.py','src/infrastructure/api/dependencies.py','src/infrastructure/api/routes/brains.py']; [py_compile.compile\\(f, doraise=True\\) for f in files]; print\\('OK'\\)\")",
+      "Bash(python -c \"import sys; sys.path.insert\\(0, '.'\\); from src.infrastructure.api.main import create_app; app = create_app\\(\\); print\\('routes:', sorted\\(set\\(r.path for r in app.routes if hasattr\\(r, 'path'\\)\\)\\)[-15:]\\)\")",
+      "Bash(curl -s -m 30 http://127.0.0.1:8000/api/v1/settings)",
+      "Bash(echo \"---EXIT $?\")",
+      "Bash(python3 -c \"import json, sys; d = json.load\\(sys.stdin\\); paths = sorted\\(d['paths'].keys\\(\\)\\); print\\('\\\\n'.join\\(p for p in paths if 'attack' in p or 'training' in p\\)\\)\")",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\('count:', len\\(d.get\\('plans', []\\)\\)\\); print\\('ids:', [p['plan_id'] for p in d.get\\('plans',[]\\)]\\)\")",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); paths={p:list\\(m.keys\\(\\)\\) for p,m in d['paths'].items\\(\\) if 'attack-sets' in p}; import pprint; pprint.pprint\\(paths\\)\")",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\(json.dumps\\(d['paths']['/api/v1/training/start'], indent=2\\)\\)\")",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\(json.dumps\\(d['components']['schemas'].get\\('StartTrainingByBrainRequest', d['paths']['/api/v1/training/train']['post']\\), indent=2\\)\\)\")",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\(json.dumps\\(d['components']['schemas']['TrainRequest'], indent=2\\)\\)\")",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\('status:', d.get\\('status'\\)\\); print\\('phase:', d.get\\('phase'\\)\\); print\\('progress:', d.get\\('progress_current'\\), '/', d.get\\('progress_total'\\)\\); print\\('error:', d.get\\('error', ''\\)[:300]\\)\")",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\(d.get\\('error', ''\\)[:2000]\\)\")",
+      "Bash(python -c \"import py_compile; py_compile.compile\\('src/domain/value_objects/defense_playbook.py', doraise=True\\); print\\('OK'\\)\")",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\('status:', d.get\\('status'\\)\\); print\\('phase:', d.get\\('phase'\\)\\); print\\('progress:', d.get\\('progress_current'\\), '/', d.get\\('progress_total'\\)\\); err=d.get\\('error'\\) or ''; print\\('error:', err[:1500] if err else '\\(none\\)'\\); print\\('result_brain_version_id:', d.get\\('result_brain_version_id'\\)\\)\")",
+      "Bash(python3 -c ' *)",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\('\\\\n'.join\\(p for p in d['paths'].keys\\(\\) if 'brains' in p\\)\\)\")"
     ]
   }
 }

@@ -47,10 +47,15 @@ User request:
 Generate a valid attack plan JSON matching the schema. Use only the aircraft and bases
 listed above. Stay within the attacker's resource counts."""
 
+        # 8192 (was 4096): a verbose attack plan with 8-12 actions, each carrying
+        # repeat / formation_id / condition blocks, easily exceeded 4096 output
+        # tokens — Haiku would cut off mid-`actions` array, leaving a truncated
+        # JSON that the parser couldn't recover. Truncation was the dominant
+        # failure mode for AI batch generations (7/10 in one observed run).
         parsed, _resp = await self._agent.call_json(
             system_prompt=ATTACK_PLAN_GENERATOR_SYSTEM,
             messages=[LLMMessage(role="user", content=user_msg)],
-            max_tokens=4096,
+            max_tokens=8192,
             temperature=1.0,
         )
         parsed["plan_id"] = f"ai-{uuid.uuid4().hex[:8]}"
@@ -64,6 +69,10 @@ listed above. Stay within the attacker's resource counts."""
             tags = []
         tags.append("ai_generated")
         parsed["tags"] = tags
+
+        # Clamp launches against available resources. The LLM sometimes
+        # over-specifies counts or from_base combinations that don't exist.
+        _validate_and_clamp_attack_plan(parsed, settings)
         return AttackPlan.from_dict(parsed)
 
 
@@ -81,15 +90,23 @@ class DefensePlaybookGenerator:
         doctrine: list[DoctrineEntry],
         similar_cases: list[MatchResult],
         extra_prompt: str = "",
+        pattern_summary: str = "",
     ) -> DefensePlaybook:
         context = _settings_context(settings)
         doctrine_block = _doctrine_context(doctrine)
         cases_block = _cases_context(similar_cases)
-        user_msg = f"""Settings context:
+
+        # Cacheable static context — scenario + doctrine. Stable within a
+        # training session, so subsequent playbook regenerations hit cache.
+        static_context = f"""Settings context:
 {context}
 
 Current doctrine:
-{doctrine_block}
+{doctrine_block}"""
+
+        # Varying content — per-run pattern summary + recent cases + extras.
+        varying_content = f"""Target attack pattern (expected shape of attacks against this playbook):
+{pattern_summary or '  (no specific pattern — defend broadly)'}
 
 Relevant past cases:
 {cases_block}
@@ -101,7 +118,10 @@ above, learning from past cases. Be specific about standing orders and triggers.
 
         parsed, _resp = await self._agent.call_json(
             system_prompt=DEFENSE_PLAYBOOK_GENERATOR_SYSTEM,
-            messages=[LLMMessage(role="user", content=user_msg)],
+            messages=[
+                LLMMessage(role="user", content=static_context, cacheable=True),
+                LLMMessage(role="user", content=varying_content),
+            ],
             max_tokens=4096,
             temperature=1.0,
         )
@@ -125,9 +145,24 @@ class MatchAnalyzer:
         match: MatchResult,
         attack_plan_name: str,
         playbook_name: str,
+        attack_plan_dict: dict | None = None,
+        playbook_dict: dict | None = None,
     ) -> tuple[str, list[AITakeaway]]:
         # Summarize event log to stay within token budget
         significant_events = _filter_significant_events(match.event_log)
+
+        # Cacheable context (plan + playbook structure) — stable across
+        # analyses of different matches using the same plan/playbook.
+        ctx_parts: list[str] = []
+        if attack_plan_dict:
+            ctx_parts.append(
+                f"ATTACK PLAN STRUCTURE:\n{json.dumps(attack_plan_dict, indent=2, default=str)[:4000]}"
+            )
+        if playbook_dict:
+            ctx_parts.append(
+                f"DEFENSE PLAYBOOK STRUCTURE:\n{json.dumps(playbook_dict, indent=2, default=str)[:4000]}"
+            )
+        context_block = "\n\n".join(ctx_parts) if ctx_parts else ""
 
         user_msg = f"""Match outcome: {match.outcome.value}
 Fitness score: {match.fitness_score:.2f}
@@ -138,14 +173,19 @@ Metrics:
 {json.dumps(match.metrics.to_dict(), indent=2)}
 
 Significant events (filtered from full log, {len(significant_events)} of {_event_count(match.event_log)} total):
-{json.dumps(significant_events, indent=2, default=str)[:30000]}
+{json.dumps(significant_events, indent=2, default=str)[:15000]}
 
 Analyze why this outcome occurred and extract 2-5 structured takeaways."""
 
+        messages: list[LLMMessage] = []
+        if context_block:
+            messages.append(LLMMessage(role="user", content=context_block, cacheable=True))
+        messages.append(LLMMessage(role="user", content=user_msg))
+
         parsed, _resp = await self._agent.call_json(
             system_prompt=MATCH_ANALYZER_SYSTEM,
-            messages=[LLMMessage(role="user", content=user_msg)],
-            max_tokens=3000,
+            messages=messages,
+            max_tokens=1500,
             temperature=0.7,
         )
         analysis = parsed.get("analysis", "")
@@ -178,20 +218,24 @@ class DoctrineSynthesizer:
                 for mid, t in recent_takeaways
             ],
             indent=2,
-        )[:20000]
+        )[:10000]
 
-        user_msg = f"""Existing doctrine:
-{existing_block}
+        # Existing doctrine is stable enough within a training run to cache.
+        static_content = f"""Existing doctrine:
+{existing_block}"""
 
-Recent match takeaways:
+        varying_content = f"""Recent match takeaways:
 {takeaways_block}
 
 Decide doctrine updates per the output schema."""
 
         parsed, _resp = await self._agent.call_json(
             system_prompt=DOCTRINE_SYNTHESIZER_SYSTEM,
-            messages=[LLMMessage(role="user", content=user_msg)],
-            max_tokens=3000,
+            messages=[
+                LLMMessage(role="user", content=static_content, cacheable=True),
+                LLMMessage(role="user", content=varying_content),
+            ],
+            max_tokens=1200,
             temperature=0.6,
         )
         return parsed
@@ -292,8 +336,59 @@ def _filter_significant_events(event_log: list[dict]) -> list[dict]:
         for ev in events_in_tick:
             if ev.get("type") in significant_types:
                 out.append(ev)
-    return out[:300]   # cap to 300 to stay in token budget
+    return out[:150]   # cap to 150 to stay in token budget
 
 
 def _event_count(event_log: list[dict]) -> int:
     return sum(len(t.get("events", [])) for t in event_log)
+
+
+def _validate_and_clamp_attack_plan(parsed: dict, settings: Settings) -> None:
+    """
+    Mutate `parsed` in-place:
+    - Drop actions referencing bases/aircraft-types the attacker doesn't own.
+    - Clamp action.count to <= inventory at the named base for LAUNCH actions.
+    - Cumulative-launch clamp per base across ticks: a plane that's been
+      launched can only be used again after it RTBs, which the engine handles.
+      We only enforce that any SINGLE launch doesn't exceed inventory; the
+      engine's _select_candidates handles per-tick availability.
+
+    The attacker resources shape is `{base_id: {aircraft_type: count}}`.
+    """
+    resources = settings.attacker_resources or {}
+    if not isinstance(resources, dict):
+        return
+
+    # Legacy list form is tolerated but not validated here.
+    actions = parsed.get("actions") or []
+    valid_actions: list[dict] = []
+    for a in actions:
+        if not isinstance(a, dict):
+            continue
+        action_type = a.get("type") or "launch"
+        if action_type != "launch":
+            # Non-launch actions don't consume new inventory at launch time.
+            valid_actions.append(a)
+            continue
+
+        base_id = a.get("from_base")
+        ac_type = a.get("aircraft_type")
+        if not base_id or not ac_type:
+            continue   # malformed — drop
+
+        base_inv = resources.get(base_id) or {}
+        if not isinstance(base_inv, dict):
+            continue
+        if ac_type == "all":
+            capacity = sum(int(v or 0) for v in base_inv.values())
+        else:
+            capacity = int(base_inv.get(ac_type) or 0)
+        if capacity <= 0:
+            continue   # base doesn't have this type — drop action
+
+        requested = int(a.get("count") or 0)
+        if requested <= 0 or requested > capacity:
+            a["count"] = capacity   # 0 means "all"; anything over-spec clamps
+        valid_actions.append(a)
+
+    parsed["actions"] = valid_actions

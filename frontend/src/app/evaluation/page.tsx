@@ -293,15 +293,25 @@ function EvaluationPageInner() {
     <div className="min-h-screen flex flex-col">
       <Header />
       <main className="flex-1 p-6 max-w-[1800px] mx-auto w-full">
-        <div className="mb-6">
-          <h1 className="mil-heading text-2xl mb-1">◉ EVALUATE</h1>
-          <p className="text-dim text-sm tracking-wider">
-            BRAIN VERSION × ATTACK PLAN // DETERMINISTIC OUTCOME // FULL REPLAY
-          </p>
+        <div className="mb-6 flex items-end justify-between">
+          <div>
+            <h1 className="mil-heading text-2xl mb-1">SIMULATION</h1>
+            <p className="text-dim text-[11px] tracking-[0.18em] uppercase">
+              BRAIN VERSION × ATTACK PLAN // DETERMINISTIC OUTCOME // FULL REPLAY
+            </p>
+          </div>
+          {replay && (
+            <div className="flex items-center gap-2">
+              <span className="mil-dot mil-dot-active" />
+              <span className="text-[11px] tracking-[0.14em] uppercase text-cyan">
+                LIVE FEED ACTIVE
+              </span>
+            </div>
+          )}
         </div>
 
         {error && (
-          <div className="mil-panel mb-4 p-3 border-red-900/50">
+          <div className="mil-panel mb-4 p-3" style={{ borderColor: "#5c1f1f" }}>
             <span className="text-danger text-xs">⚠ {error}</span>
           </div>
         )}
@@ -407,7 +417,7 @@ function EvaluationPageInner() {
                   type="checkbox"
                   checked={analyze}
                   onChange={(e) => setAnalyze(e.target.checked)}
-                  className="accent-green-400"
+                  style={{ accentColor: "var(--cyan)" }}
                 />
                 <span>Include AI analysis (~$0.10, API key required)</span>
               </label>
@@ -445,8 +455,15 @@ function EvaluationPageInner() {
                     <div className="text-dim">[ no events ]</div>
                   ) : (
                     currentEvents.slice(0, 60).map((evt, i) => (
-                      <div key={i} className="text-dim break-words">
-                        <span className="text-accent">[{String(evt.type).toUpperCase()}]</span>{" "}
+                      <div
+                        key={i}
+                        className="break-words px-1 py-0.5"
+                        style={{
+                          background: i % 2 === 0 ? "transparent" : "#151515",
+                          color: "var(--text-dim)",
+                        }}
+                      >
+                        <span className="text-cyan">[{String(evt.type).toUpperCase()}]</span>{" "}
                         {_formatEventSummary(evt)}
                       </div>
                     ))
@@ -514,24 +531,26 @@ function EvaluationPageInner() {
                 </Panel>
 
                 {result.ai_analysis_text && (
-                  <Panel title="AI ANALYSIS">
-                    <div className="text-xs text-dim leading-relaxed whitespace-pre-wrap">
-                      {result.ai_analysis_text}
-                    </div>
-                    {result.ai_takeaways.length > 0 && (
-                      <>
-                        <hr className="mil-divider" />
-                        <div className="mil-label mb-2">TAKEAWAYS</div>
-                        {result.ai_takeaways.map((t, i) => (
-                          <div key={i} className="mb-2 text-xs">
-                            <div className="text-accent">{t.principle}</div>
-                            <div className="text-[10px] text-dim">
-                              confidence: {(t.confidence * 100).toFixed(0)}% · tags: {t.tags.join(", ")}
+                  <Panel title="AI ANALYSIS" variant="ai">
+                    <div className="max-h-[440px] overflow-y-auto pr-1">
+                      <div className="text-xs text-dim leading-relaxed whitespace-pre-wrap">
+                        {result.ai_analysis_text}
+                      </div>
+                      {result.ai_takeaways.length > 0 && (
+                        <>
+                          <hr className="mil-divider" />
+                          <div className="mil-label mb-2">TAKEAWAYS</div>
+                          {result.ai_takeaways.map((t, i) => (
+                            <div key={i} className="mb-2 text-xs">
+                              <div className="text-gold">{t.principle}</div>
+                              <div className="text-[10px] text-dim">
+                                confidence: {(t.confidence * 100).toFixed(0)}% · tags: {t.tags.join(", ")}
+                              </div>
                             </div>
-                          </div>
-                        ))}
-                      </>
-                    )}
+                          ))}
+                        </>
+                      )}
+                    </div>
                   </Panel>
                 )}
               </>

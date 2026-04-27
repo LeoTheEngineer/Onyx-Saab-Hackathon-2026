@@ -176,6 +176,11 @@ class BrainVersionResponse(BaseModel):
     parent_version_id: str | None = None
     notes: str = ""
     scorecard: dict = Field(default_factory=dict)
+    # Phase 1 / Phase 6: structured rules accumulated by the brain.
+    # Each item: {name, when, action, priority, cooldown_ticks, confidence,
+    # source, applicable_patterns, supporting_match_ids, created_at}
+    rules: list[dict] = Field(default_factory=list)
+    rules_count: int = 0
     created_at: str
 
 

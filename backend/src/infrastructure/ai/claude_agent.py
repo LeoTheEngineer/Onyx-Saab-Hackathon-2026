@@ -220,16 +220,31 @@ def _backoff_seconds(attempt: int) -> float:
 
 
 def _try_extract_json(text: str) -> dict | None:
-    """Parse JSON from a response; tolerate markdown fences and prose wrappers."""
+    """
+    Parse JSON from a response. Tolerates:
+      - Markdown code fences (```json ... ``` or ``` ... ```)
+      - TRUNCATED responses where the closing fence is missing because the
+        model hit max_tokens mid-output (this was the dominant failure mode
+        for AI batch generations: 7/10 attack plans cut off mid-actions).
+      - Prose wrappers (model says "Here you go:" before the JSON).
+      - Slightly malformed tail (trailing comma, unterminated string at the
+        end of a truncated response): we attempt a balanced-bracket repair.
+    """
     if not text:
         return None
     text = text.strip()
 
-    # Strip markdown fences
+    # Strip markdown fences. First try matching a CLOSED fence (full
+    # response). If that fails, the response is likely truncated — strip
+    # the leading fence only and let the repair pass below try its luck.
     if text.startswith("```"):
         match = re.search(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL)
         if match:
             text = match.group(1).strip()
+        else:
+            text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.DOTALL).strip()
+            # No closing fence present. Drop a stray trailing ``` if any.
+            text = re.sub(r"\s*```\s*$", "", text).strip()
 
     # Try direct parse
     try:
@@ -237,11 +252,102 @@ def _try_extract_json(text: str) -> dict | None:
     except json.JSONDecodeError:
         pass
 
-    # Try to find the first {...} block
+    # Find the first {...} block (largest brace match).
     brace_match = re.search(r"\{.*\}", text, re.DOTALL)
     if brace_match:
+        candidate = brace_match.group(0)
         try:
-            return json.loads(brace_match.group(0))
+            return json.loads(candidate)
         except json.JSONDecodeError:
-            pass
+            repaired = _repair_truncated_json(candidate)
+            if repaired is not None:
+                return repaired
+
+    # No closing brace at all: the response was cut off before the model
+    # could even balance its first object. Try repairing the raw text.
+    if "{" in text:
+        repaired = _repair_truncated_json(text[text.find("{") :])
+        if repaired is not None:
+            return repaired
     return None
+
+
+def _repair_truncated_json(text: str) -> dict | None:
+    """
+    Best-effort repair for JSON that was truncated mid-output (max_tokens hit).
+    Strategy: walk forward tracking string state and bracket depth, find the
+    longest prefix ending at a "safe" boundary (after a complete object/array
+    element), then append the missing closing brackets.
+
+    Conservative — returns None when the repair would require guessing field
+    values. Never raises.
+    """
+    in_string = False
+    escape = False
+    stack: list[str] = []
+    last_safe_end = -1   # exclusive end of longest balanced/closeable prefix
+
+    for i, ch in enumerate(text):
+        if in_string:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+                # End of a string literal — safe boundary if it's a value.
+            continue
+
+        if ch == '"':
+            in_string = True
+        elif ch in "{[":
+            stack.append(ch)
+        elif ch in "}]":
+            if not stack:
+                return None  # malformed beyond repair
+            opener = stack.pop()
+            if (opener == "{" and ch != "}") or (opener == "[" and ch != "]"):
+                return None
+            if not stack:
+                # Top-level close — can't repair past this.
+                last_safe_end = i + 1
+                break
+            last_safe_end = i + 1
+        elif ch == "," and not in_string:
+            # Comma at depth >= 1 marks the end of one element.
+            last_safe_end = i
+
+    if last_safe_end <= 0:
+        return None
+
+    prefix = text[:last_safe_end].rstrip().rstrip(",")
+    # Re-scan the prefix to figure out what's still open.
+    depth_stack: list[str] = []
+    in_str = False
+    esc = False
+    for ch in prefix:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            depth_stack.append(ch)
+        elif ch in "}]":
+            if depth_stack:
+                depth_stack.pop()
+
+    closer = ""
+    for opener in reversed(depth_stack):
+        closer += "}" if opener == "{" else "]"
+
+    candidate = prefix + closer
+    try:
+        return json.loads(candidate)
+    except json.JSONDecodeError:
+        return None
